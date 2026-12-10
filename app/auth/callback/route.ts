@@ -46,16 +46,7 @@ export async function GET(request: NextRequest) {
     const { error } = await supabase.auth.exchangeCodeForSession(code)
 
     if (!error) {
-      const { data: { user } } = await supabase.auth.getUser()
-      const role = user?.user_metadata?.role || 'student'
-
-      // Decide destination based on role and requested path
-      let destination = next
-      if (role === 'faculty' && next === '/dashboard') {
-        destination = '/faculty/analytics'
-      }
-
-      const cleanDestination = destination.startsWith('/') ? destination : `/${destination}`
+      const cleanDestination = next.startsWith('/') ? next : `/${next}`
       const redirectUrl = new URL(cleanDestination, origin)
 
       // Create the 303/307 redirect response

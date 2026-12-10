@@ -36,7 +36,6 @@ export async function updateSession(request: NextRequest) {
   // Public paths that do not require authentication
   const isPublicPath =
     pathname === '/login' ||
-    pathname === '/faculty/login' ||
     pathname.startsWith('/auth/callback') ||
     pathname.startsWith('/api/auth') ||
     pathname.startsWith('/_next') ||
@@ -61,28 +60,12 @@ export async function updateSession(request: NextRequest) {
 
   // If user is not logged in and requesting a protected page
   if (!user && !isPublicPath) {
-    if (pathname.startsWith('/faculty')) {
-      return createRedirectResponse('/faculty/login')
-    }
     return createRedirectResponse('/login')
   }
 
-  // If user is logged in and visits login pages, redirect to respective dashboard
-  if (user) {
-    const role = (user.user_metadata?.role as string) || 'student'
-
-    if (pathname === '/login') {
-      return createRedirectResponse(role === 'faculty' ? '/faculty/analytics' : '/dashboard')
-    }
-
-    if (pathname === '/faculty/login') {
-      return createRedirectResponse('/faculty/analytics')
-    }
-
-    // Role protection: if a student tries to access /faculty/analytics, redirect to /dashboard
-    if (pathname.startsWith('/faculty') && role !== 'faculty') {
-      return createRedirectResponse('/dashboard')
-    }
+  // If user is logged in and visits login page, redirect to dashboard
+  if (user && pathname === '/login') {
+    return createRedirectResponse('/dashboard')
   }
 
   return supabaseResponse

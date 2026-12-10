@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAuth } from '@/hooks/useAuth'
 import { useMounted } from '@/hooks/useMounted'
@@ -10,7 +9,7 @@ import { useMounted } from '@/hooks/useMounted'
 export default function StudentLoginPage() {
   const mounted = useMounted()
   const router = useRouter()
-  const { user, role, loading: authLoading, signInWithEmail, signUpWithEmail, signInWithOAuth } = useAuth()
+  const { user, loading: authLoading, signInWithEmail, signUpWithEmail, signInWithOAuth } = useAuth()
 
   const [mode, setMode] = useState<'signin' | 'signup'>('signin')
   const [email, setEmail] = useState('')
@@ -23,13 +22,9 @@ export default function StudentLoginPage() {
   // Auto-redirect if user is already authenticated
   useEffect(() => {
     if (!authLoading && user) {
-      if (role === 'faculty') {
-        router.replace('/faculty/analytics')
-      } else {
-        router.replace('/dashboard')
-      }
+      router.replace('/dashboard')
     }
-  }, [authLoading, user, role, router])
+  }, [authLoading, user, router])
 
   const handleOAuth = async (provider: 'google' | 'github') => {
     try {
@@ -358,7 +353,7 @@ export default function StudentLoginPage() {
                   <span>Processing...</span>
                 </>
               ) : mode === 'signin' ? (
-                'Sign In to Student Cockpit'
+                'Sign In'
               ) : (
                 'Create Student Account'
               )}
@@ -381,27 +376,6 @@ export default function StudentLoginPage() {
               {mode === 'signin' ? 'Create an account' : 'Sign in instead'}
             </button>
           </div>
-        </motion.div>
-
-        {/* Faculty Navigation Anchor */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.2, duration: 0.3 }}
-          className="mt-6 text-center"
-        >
-          <p className="text-xs text-slate-500">
-            Faculty educator or researcher?{' '}
-            <Link
-              href="/faculty/login"
-              className="font-semibold text-[#8B3A62] hover:underline inline-flex items-center gap-1"
-            >
-              <span>Access Faculty Portal</span>
-              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-              </svg>
-            </Link>
-          </p>
         </motion.div>
       </div>
     </main>
