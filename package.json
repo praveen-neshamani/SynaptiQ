@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "setup-models": "node setup-models.js"
+    "setup-models": "node scripts/setup-models.js"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
@@ -15,8 +15,6 @@
     "face-api.js": "^0.22.2",
     "framer-motion": "^11.18.2",
     "next": "^14.2.24",
-    "next-auth": "^4.24.15",
-    "node-fetch": "^2.7.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

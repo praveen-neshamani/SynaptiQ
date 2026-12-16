@@ -3,8 +3,8 @@
 // Course: Tree and Graph Traversals
 // ─────────────────────────────────────────────────────────────
 
-import { CourseVideo, VideoQuizMap } from './courseData'
-import { getSupabaseStorageUrl, getInteractiveToolUrl } from './storage'
+import { CourseVideo, VideoQuizMap } from './types'
+import { getSupabaseStorageUrl, getInteractiveToolUrl } from '../supabase/storage'
 
 // 🎥 MAIN COURSE VIDEOS (3 videos)
 export const treeGraphMainVideos: CourseVideo[] = [

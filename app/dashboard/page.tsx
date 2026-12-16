@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks/useAuth'
 import { useMounted } from '@/hooks/useMounted'
-import { getAllCourses } from '@/lib/coursesRegistry'
-import { getRandomQuote } from '@/lib/quotes'
+import { getAllCourses } from '@/lib/courses/registry'
+import { getRandomQuote } from '@/lib/content/quotes'
 
 // Elegant SVG Icons matching SynaptiQ Burgundy & Porcelain Design
 function BrainIcon() {

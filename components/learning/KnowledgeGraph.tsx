@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { CourseVideo } from '@/lib/courseData'
+import { CourseVideo } from '@/lib/courses/types'
 
 interface Props {
   playlist: CourseVideo[]

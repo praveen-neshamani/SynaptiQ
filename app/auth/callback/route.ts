@@ -46,7 +46,24 @@ export async function GET(request: NextRequest) {
     const { error } = await supabase.auth.exchangeCodeForSession(code)
 
     if (!error) {
-      const cleanDestination = next.startsWith('/') ? next : `/${next}`
+      const { data: { user } } = await supabase.auth.getUser()
+      let role = user?.user_metadata?.role || 'student'
+
+      // If the user initiated OAuth from the Faculty Portal, ensure their session role is 'faculty'
+      if (next.startsWith('/faculty') && role !== 'faculty') {
+        const { data: updated } = await supabase.auth.updateUser({
+          data: { role: 'faculty' },
+        })
+        role = updated.user?.user_metadata?.role || 'faculty'
+      }
+
+      // Decide destination based on role and requested path
+      let destination = next
+      if (role === 'faculty' && next === '/dashboard') {
+        destination = '/faculty/analytics'
+      }
+
+      const cleanDestination = destination.startsWith('/') ? destination : `/${destination}`
       const redirectUrl = new URL(cleanDestination, origin)
 
       // Create the 303/307 redirect response

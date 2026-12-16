@@ -2,12 +2,13 @@
 
 import { useState, useRef, useEffect, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
-import AttentionTracker from '@/components/AttentionTracker'
-import KnowledgeGraph from '@/components/KnowledgeGraph'
-import CodePlayground from '@/components/CodePlayground'
-import AxonBuddy from '@/components/AxonBuddy'
-import { getCourse } from '@/lib/coursesRegistry'
-import { CourseVideo, QuizQuestion } from '@/lib/courseData'
+import AttentionTracker from '@/components/learning/AttentionTracker'
+import KnowledgeGraph from '@/components/learning/KnowledgeGraph'
+import CodePlayground from '@/components/learning/CodePlayground'
+import VisualTracer from '@/components/learning/VisualTracer'
+import AxonBuddy from '@/components/learning/AxonBuddy'
+import { getCourse } from '@/lib/courses/registry'
+import { CourseVideo, QuizQuestion } from '@/lib/courses/types'
 import Link from 'next/link'
 import { useAuth } from '@/hooks/useAuth'
 import { updateModuleProgress } from '@/lib/db/progress'
@@ -56,6 +57,7 @@ function LearnContent() {
 
   // ── Screen ────────────────────────────────────────────────
   const [screen, setScreen] = useState<Screen>('video')
+  const [showVisualTracer, setShowVisualTracer] = useState(false)
 
   // ── Quiz ──────────────────────────────────────────────────
   const [quizQuestions, setQuizQuestions]   = useState<QuizQuestion[]>([])
@@ -479,119 +481,167 @@ function LearnContent() {
                 </p>
 
                 {/* ── Interactive Learning Tools ──────────────────── */}
-                {(currentVideo.simulatorUrl || currentVideo.flashcardsUrl) && (
-                  <div style={{
-                    marginTop: 12,
-                    padding: 16,
-                    background: '#fff',
-                    border: '2px solid #8B3A62',
-                    borderRadius: 10,
+                <div style={{
+                  marginTop: 12,
+                  padding: 16,
+                  background: '#fff',
+                  border: '2px solid #8B3A62',
+                  borderRadius: 10,
+                }}>
+                  <h3 style={{
+                    margin: '0 0 12px',
+                    fontSize: 14,
+                    fontWeight: 600,
+                    color: '#8B3A62',
+                    letterSpacing: '0.03em',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
                   }}>
-                    <h3 style={{
-                      margin: '0 0 12px',
-                      fontSize: 14,
-                      fontWeight: 600,
-                      color: '#8B3A62',
-                      letterSpacing: '0.03em',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                    }}>
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="12" cy="12" r="10" />
-                        <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" />
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="12" r="10" />
+                      <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" />
+                    </svg>
+                    <span>Interactive Learning Tools</span>
+                  </h3>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    {currentVideo.simulatorUrl && (
+                      <a
+                        href={currentVideo.simulatorUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          flex: 1,
+                          minWidth: 140,
+                          padding: '12px 16px',
+                          background: '#8B3A62',
+                          border: '1px solid #8B3A62',
+                          borderRadius: 8,
+                          color: '#fff',
+                          textDecoration: 'none',
+                          textAlign: 'center',
+                          fontWeight: 600,
+                          fontSize: 13,
+                          cursor: 'pointer',
+                          transition: 'all 0.2s',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 6,
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.transform = 'translateY(-2px)'
+                          e.currentTarget.style.boxShadow = '0 4px 12px rgba(139,58,98,0.4)'
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.transform = 'translateY(0)'
+                          e.currentTarget.style.boxShadow = 'none'
+                        }}
+                      >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M10 2v7.31M14 9.3V1.99M8.5 2h7M14 9.3a6.5 6.5 0 1 1-4 0" />
+                        </svg>
+                        <span>Try Simulator</span>
+                      </a>
+                    )}
+                    {currentVideo.flashcardsUrl && (
+                      <a
+                        href={currentVideo.flashcardsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          flex: 1,
+                          minWidth: 140,
+                          padding: '12px 16px',
+                          background: '#8B3A62',
+                          border: '1px solid #8B3A62',
+                          borderRadius: 8,
+                          color: '#fff',
+                          textDecoration: 'none',
+                          textAlign: 'center',
+                          fontWeight: 600,
+                          fontSize: 13,
+                          cursor: 'pointer',
+                          transition: 'all 0.2s',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 6,
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.transform = 'translateY(-2px)'
+                          e.currentTarget.style.boxShadow = '0 4px 12px rgba(139,58,98,0.4)'
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.transform = 'translateY(0)'
+                          e.currentTarget.style.boxShadow = 'none'
+                        }}
+                      >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="3" y="3" width="18" height="18" rx="2" />
+                          <path d="M7 7h10M7 12h10M7 17h6" />
+                        </svg>
+                        <span>Study Flashcards</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowVisualTracer((prev) => !prev)}
+                      style={{
+                        flex: 1,
+                        minWidth: 140,
+                        padding: '12px 16px',
+                        background: showVisualTracer ? '#6E2D4E' : '#8B3A62',
+                        border: '1px solid #8B3A62',
+                        borderRadius: 8,
+                        color: '#fff',
+                        textAlign: 'center',
+                        fontWeight: 600,
+                        fontSize: 13,
+                        cursor: 'pointer',
+                        transition: 'all 0.2s',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.transform = 'translateY(-2px)'
+                        e.currentTarget.style.boxShadow = '0 4px 12px rgba(139,58,98,0.4)'
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.transform = 'translateY(0)'
+                        e.currentTarget.style.boxShadow = 'none'
+                      }}
+                    >
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="3" />
+                        <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z" />
                       </svg>
-                      <span>Interactive Learning Tools</span>
-                    </h3>
-                    <div style={{ display: 'flex', gap: 10 }}>
-                      {currentVideo.simulatorUrl && (
-                        <a
-                          href={currentVideo.simulatorUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            flex: 1,
-                            padding: '12px 16px',
-                            background: '#8B3A62',
-                            border: '1px solid #8B3A62',
-                            borderRadius: 8,
-                            color: '#fff',
-                            textDecoration: 'none',
-                            textAlign: 'center',
-                            fontWeight: 600,
-                            fontSize: 13,
-                            cursor: 'pointer',
-                            transition: 'all 0.2s',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: 6,
-                          }}
-                          onMouseEnter={(e) => {
-                            e.currentTarget.style.transform = 'translateY(-2px)'
-                            e.currentTarget.style.boxShadow = '0 4px 12px rgba(139,58,98,0.4)'
-                          }}
-                          onMouseLeave={(e) => {
-                            e.currentTarget.style.transform = 'translateY(0)'
-                            e.currentTarget.style.boxShadow = 'none'
-                          }}
-                        >
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M10 2v7.31M14 9.3V1.99M8.5 2h7M14 9.3a6.5 6.5 0 1 1-4 0" />
-                          </svg>
-                          <span>Try Simulator</span>
-                        </a>
-                      )}
-                      {currentVideo.flashcardsUrl && (
-                        <a
-                          href={currentVideo.flashcardsUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            flex: 1,
-                            padding: '12px 16px',
-                            background: '#8B3A62',
-                            border: '1px solid #8B3A62',
-                            borderRadius: 8,
-                            color: '#fff',
-                            textDecoration: 'none',
-                            textAlign: 'center',
-                            fontWeight: 600,
-                            fontSize: 13,
-                            cursor: 'pointer',
-                            transition: 'all 0.2s',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: 6,
-                          }}
-                          onMouseEnter={(e) => {
-                            e.currentTarget.style.transform = 'translateY(-2px)'
-                            e.currentTarget.style.boxShadow = '0 4px 12px rgba(139,58,98,0.4)'
-                          }}
-                          onMouseLeave={(e) => {
-                            e.currentTarget.style.transform = 'translateY(0)'
-                            e.currentTarget.style.boxShadow = 'none'
-                          }}
-                        >
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <rect x="3" y="3" width="18" height="18" rx="2" />
-                            <path d="M7 7h10M7 12h10M7 17h6" />
-                          </svg>
-                          <span>Study Flashcards</span>
-                        </a>
-                      )}
-                    </div>
-                    <p style={{
-                      margin: '10px 0 0',
-                      fontSize: 12,
-                      color: '#2d2d2d',
-                      textAlign: 'center',
-                    }}>
-                      Practice concepts interactively while watching
-                    </p>
+                      <span>{showVisualTracer ? 'Hide Visual Tracer' : 'Trace Code & Visualize'}</span>
+                    </button>
                   </div>
-                )}
+                  {showVisualTracer && (
+                    <div
+                      style={{
+                        marginTop: 14,
+                        borderRadius: 10,
+                        border: '1.5px solid #e2e8f0',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <VisualTracer activeTopicId={currentVideo.id} />
+                    </div>
+                  )}
+                  <p style={{
+                    margin: '10px 0 0',
+                    fontSize: 12,
+                    color: '#2d2d2d',
+                    textAlign: 'center',
+                  }}>
+                    Practice concepts interactively while watching
+                  </p>
+                </div>
               </div>
             )}
 

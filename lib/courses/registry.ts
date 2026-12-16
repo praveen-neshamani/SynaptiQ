@@ -3,17 +3,17 @@
 // Central registry for all learning paths
 // ─────────────────────────────────────────────────────────────
 
-import { CourseVideo, VideoQuizMap } from './courseData'
+import { CourseVideo, VideoQuizMap } from './types'
 import {
   treeGraphMainVideos,
   treeGraphFundamentals,
   treeGraphQuizzes,
-} from './treeGraphTraversals'
+} from './tree-graph-traversals'
 import {
   sortingSearchingMainVideos,
   sortingSearchingFundamentals,
   sortingSearchingQuizzes,
-} from './sortingSearching'
+} from './sorting-searching'
 
 export interface Course {
   id: string

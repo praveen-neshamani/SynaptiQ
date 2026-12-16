@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { chatWithAxonBuddy, generateQuizHelpPrompt, generateSingleExplanationPrompt } from '@/lib/openrouter'
+import { chatWithAxonBuddy, generateQuizHelpPrompt, generateSingleExplanationPrompt } from '@/lib/ai/openrouter'
 import { createClient } from '@/lib/supabase/server'
 
 export async function POST(req: Request) {

@@ -3,8 +3,8 @@
 // Course: Sorting and Searching Algorithms
 // ─────────────────────────────────────────────────────────────
 
-import { CourseVideo, VideoQuizMap } from './courseData'
-import { getSupabaseStorageUrl, getInteractiveToolUrl } from './storage'
+import { CourseVideo, VideoQuizMap } from './types'
+import { getSupabaseStorageUrl, getInteractiveToolUrl } from '../supabase/storage'
 
 // 🎥 MAIN COURSE VIDEOS (2 videos)
 export const sortingSearchingMainVideos: CourseVideo[] = [
