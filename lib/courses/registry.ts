@@ -3,16 +3,14 @@
 // Central registry for all learning paths
 // ─────────────────────────────────────────────────────────────
 
-import { CourseVideo, VideoQuizMap } from './types'
+import { CourseVideo } from './types'
 import {
   treeGraphMainVideos,
   treeGraphFundamentals,
-  treeGraphQuizzes,
 } from './tree-graph-traversals'
 import {
   sortingSearchingMainVideos,
   sortingSearchingFundamentals,
-  sortingSearchingQuizzes,
 } from './sorting-searching'
 
 export interface Course {
@@ -22,10 +20,11 @@ export interface Course {
   thumbnail: string
   mainVideos: CourseVideo[]
   fundamentals: Record<string, CourseVideo>
-  quizzes: VideoQuizMap
 }
 
 // ALL COURSES REGISTRY
+// NOTE: Quiz answer keys are intentionally NOT part of this client-facing registry.
+// Questions and grading are served from server-only API routes.
 export const courses: Record<string, Course> = {
   'tree-graph-traversals': {
     id: 'tree-graph-traversals',
@@ -34,7 +33,6 @@ export const courses: Record<string, Course> = {
     thumbnail: 'tree-graph',
     mainVideos: treeGraphMainVideos,
     fundamentals: treeGraphFundamentals,
-    quizzes: treeGraphQuizzes,
   },
   'sorting-searching': {
     id: 'sorting-searching',
@@ -43,7 +41,6 @@ export const courses: Record<string, Course> = {
     thumbnail: 'sorting-searching',
     mainVideos: sortingSearchingMainVideos,
     fundamentals: sortingSearchingFundamentals,
-    quizzes: sortingSearchingQuizzes,
   },
 }
 

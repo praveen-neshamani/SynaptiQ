@@ -1,45 +1,91 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAuth } from '@/hooks/useAuth'
-import { useMounted } from '@/hooks/useMounted'
 import { supabase } from '@/lib/supabase/client'
 
+type SignInMethod = 'email' | 'google' | 'github'
+
+function normalizeSignInMethod(method: string | null | undefined): SignInMethod {
+  return method === 'google' || method === 'github' ? method : 'email'
+}
+
+function signInMethodLabel(method: string | null | undefined): string {
+  const normalized = normalizeSignInMethod(method)
+  return normalized === 'google' ? 'Google (Gmail)' : normalized === 'github' ? 'GitHub' : 'email'
+}
+
+function facultyAccessErrorMessage(method: string | null | undefined): string {
+  return `Invalid email or user. This ${signInMethodLabel(method)} account is not authorized for the faculty portal.`
+}
+
 export default function FacultyLoginPage() {
-  const mounted = useMounted()
   const router = useRouter()
   const { user, role, loading: authLoading, signInWithEmail, signUpWithEmail, signInWithOAuth } = useAuth()
 
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin')
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [fullName, setFullName] = useState('')
-  const [department, setDepartment] = useState('Computer Science & Engineering')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [noticeMessage, setNoticeMessage] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const rejectingSessionRef = useRef(false)
 
-  // Auto-redirect if user is already authenticated
+  const rejectSession = useCallback(async (method: string | null | undefined) => {
+    if (rejectingSessionRef.current) return
+    rejectingSessionRef.current = true
+    try {
+      const { error } = await supabase.auth.signOut()
+      if (error) {
+        // Ensure the non-faculty session is cleared even if the revoke request fails.
+        await supabase.auth.signOut({ scope: 'local' })
+      }
+    } finally {
+      rejectingSessionRef.current = false
+    }
+    setErrorMessage(facultyAccessErrorMessage(method))
+  }, [])
+
+  // Auto-redirect only verified faculty/admin accounts.
   useEffect(() => {
     if (!authLoading && user) {
-      if (role === 'faculty') {
+      if (role === 'faculty' || role === 'admin') {
         router.replace('/faculty/analytics')
-      } else {
-        router.replace('/dashboard')
       }
     }
   }, [authLoading, user, role, router])
 
+  // Clear any existing non-faculty session on this page and show a method-aware alert.
+  useEffect(() => {
+    if (authLoading || !user || role === 'faculty' || role === 'admin') return
+    void rejectSession(normalizeSignInMethod(user.app_metadata?.provider))
+  }, [authLoading, user, role, rejectSession])
+
+  // Surface role-gate rejections from OAuth callback / email sign-in.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const error = params.get('error')
+    if (error === 'invalid_faculty') {
+      setErrorMessage(facultyAccessErrorMessage(params.get('method')))
+      window.history.replaceState({}, '', window.location.pathname)
+    } else if (error === 'auth_callback_failed') {
+      setErrorMessage(`${signInMethodLabel(params.get('method'))} login could not be completed. Please try again.`)
+      window.history.replaceState({}, '', window.location.pathname)
+    }
+  }, [])
+
   const handleOAuth = async (provider: 'google' | 'github') => {
     try {
       setErrorMessage(null)
+      setNoticeMessage(null)
       setSubmitting(true)
       const { error } = await signInWithOAuth(provider, 'faculty')
       if (error) {
-        setErrorMessage(error.message || `Failed to authenticate with ${provider}.`)
+        setErrorMessage(error.message || `${signInMethodLabel(provider)} login failed.`)
         setSubmitting(false)
       }
     } catch (err: any) {
@@ -51,6 +97,32 @@ export default function FacultyLoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setErrorMessage(null)
+    setNoticeMessage(null)
+
+    if (mode === 'forgot') {
+      if (!email) {
+        setErrorMessage('Please enter your institutional email address.')
+        return
+      }
+      setSubmitting(true)
+      try {
+        const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent('/reset-password')}`
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo })
+        if (error) {
+          setErrorMessage(error.message || 'Could not send password reset email.')
+          setSubmitting(false)
+          return
+        }
+        setNoticeMessage(
+          'If an account exists for that email, a password reset link has been sent. Check your inbox and spam folder.'
+        )
+        setSubmitting(false)
+      } catch (err: any) {
+        setErrorMessage(err?.message || 'Could not send password reset email.')
+        setSubmitting(false)
+      }
+      return
+    }
 
     if (!email || !password) {
       setErrorMessage('Please enter both email and password.')
@@ -68,34 +140,39 @@ export default function FacultyLoginPage() {
       if (mode === 'signin') {
         const { data, error } = await signInWithEmail(email, password)
         if (error) {
-          setErrorMessage(error.message || 'Invalid institutional credentials.')
+          setErrorMessage('Invalid email or user. Email login failed. Please check your email and password.')
           setSubmitting(false)
           return
         }
-        if (data?.user?.user_metadata?.role !== 'faculty') {
-          await supabase.auth.updateUser({ data: { role: 'faculty' } })
+        // SECURITY: Faculty status is granted only server-side (profiles.role).
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', data.user.id)
+          .maybeSingle()
+        if (profile?.role === 'faculty' || profile?.role === 'admin') {
+          router.push('/faculty/analytics')
+          return
         }
-        router.push('/faculty/analytics')
+        await rejectSession('email')
+        setSubmitting(false)
       } else {
-        const { error, data } = await signUpWithEmail(email, password, 'faculty', fullName)
+        const { error, data } = await signUpWithEmail(email, password, 'student')
         if (error) {
-          setErrorMessage(error.message || 'Failed to create faculty account.')
+          setErrorMessage(error.message || 'Failed to create account.')
           setSubmitting(false)
           return
         }
 
+        // Registration creates a standard student account; an administrator must promote it.
         if (data?.session) {
-          router.push('/faculty/analytics')
-        } else {
-          const loginRes = await signInWithEmail(email, password)
-          if (!loginRes.error) {
-            router.push('/faculty/analytics')
-          } else {
-            setErrorMessage('Faculty account created. Please sign in with your credentials.')
-            setMode('signin')
-            setSubmitting(false)
-          }
+          await supabase.auth.signOut()
         }
+        setErrorMessage(
+          'Account created. Faculty access is not automatic — ask an administrator to promote your profile to faculty.'
+        )
+        setMode('signin')
+        setSubmitting(false)
       }
     } catch (err: any) {
       setErrorMessage(err?.message || 'Authentication error. Please try again.')
@@ -104,7 +181,7 @@ export default function FacultyLoginPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#F5F5F0] flex flex-col justify-center py-12 sm:px-6 lg:px-8 font-sans selection:bg-[#2563EB]/10 selection:text-[#2563EB]">
+    <main className="min-h-screen bg-[#F5F5F0] flex flex-col justify-center py-12 sm:px-6 lg:px-8 font-sans selection:bg-[#8B3A62]/10 selection:text-[#8B3A62]">
       {/* Brand Header */}
       <motion.div
         initial={{ opacity: 0, y: -16 }}
@@ -112,81 +189,47 @@ export default function FacultyLoginPage() {
         transition={{ duration: 0.35, ease: 'easeOut' }}
         className="sm:mx-auto sm:w-full sm:max-w-md text-center"
       >
-        <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-slate-900 text-white shadow-sm mb-4">
+        <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-[#8B3A62] text-white shadow-sm mb-4">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
             <path d="M6 12v5c3 3 9 3 12 0v-5" />
           </svg>
         </div>
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-200/80 text-slate-800 text-xs font-semibold uppercase tracking-wider mb-2">
-          <span>Educator & Faculty Gateway</span>
-        </div>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#171717]">
-          SynaptiQ Academic Console
+          SynaptiQ Faculty Portal
         </h1>
         <p className="mt-2 text-sm text-slate-600 font-normal">
           {mode === 'signin'
-            ? 'Sign in to monitor cohort mastery, interventions, and cognitive telemetry'
-            : 'Register your faculty credentials to manage course cohorts'}
+            ? 'Sign in to access the faculty analytics console'
+            : mode === 'signup'
+              ? 'Create an account with your institutional email'
+              : 'Enter your email to receive a secure password reset link'}
         </p>
       </motion.div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4 sm:px-0">
         <motion.div
-          layout
-          transition={{ type: 'spring', stiffness: 350, damping: 30 }}
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, ease: 'easeOut' }}
           className="bg-white py-8 px-6 sm:px-8 border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden"
         >
-          {/* Mode Switcher Morph Tabs */}
-          <div className="flex rounded-lg bg-slate-100 p-1 mb-6 border border-slate-200/60">
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMessage(null)
-                setMode('signin')
-              }}
-              className="relative flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors text-center cursor-pointer"
+          {/* Portal Switcher */}
+          <nav className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 mb-6 border border-slate-200/60" aria-label="Portal selection">
+            <Link
+              href="/login"
+              className="py-1.5 px-3 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 text-center transition-colors"
             >
-              {mode === 'signin' && (
-                mounted ? (
-                  <motion.div
-                    layoutId="faculty-auth-tab"
-                    className="absolute inset-0 bg-white rounded-md shadow-xs border border-slate-200/70"
-                    transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-                  />
-                ) : (
-                  <div className="absolute inset-0 bg-white rounded-md shadow-xs border border-slate-200/70" />
-                )
-              )}
-              <span className={`relative z-10 ${mode === 'signin' ? 'text-slate-900' : 'text-slate-600'}`}>
-                Sign In
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMessage(null)
-                setMode('signup')
-              }}
-              className="relative flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors text-center cursor-pointer"
+              Student
+            </Link>
+            <Link
+              href="/faculty/login"
+              aria-current="page"
+              className="py-1.5 px-3 rounded-md bg-white border border-slate-200/70 shadow-xs text-xs font-semibold text-[#8B3A62] text-center"
             >
-              {mode === 'signup' && (
-                mounted ? (
-                  <motion.div
-                    layoutId="faculty-auth-tab"
-                    className="absolute inset-0 bg-white rounded-md shadow-xs border border-slate-200/70"
-                    transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-                  />
-                ) : (
-                  <div className="absolute inset-0 bg-white rounded-md shadow-xs border border-slate-200/70" />
-                )
-              )}
-              <span className={`relative z-10 ${mode === 'signup' ? 'text-slate-900' : 'text-slate-600'}`}>
-                Register Faculty
-              </span>
-            </button>
-          </div>
+              Faculty
+            </Link>
+          </nav>
 
           {/* Error Banner */}
           <AnimatePresence>
@@ -202,7 +245,7 @@ export default function FacultyLoginPage() {
                   <svg className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                     <circle cx="12" cy="12" r="10" />
                     <line x1="12" y1="8" x2="12" y2="12" />
-                    <line x1="12" y1="16" x2="12.01" y2="16" />
+                    <line x1="12" y1="16" x2="12.02" y2="16" />
                   </svg>
                   <p className="text-sm text-rose-800 leading-snug">{errorMessage}</p>
                 </div>
@@ -210,6 +253,28 @@ export default function FacultyLoginPage() {
             )}
           </AnimatePresence>
 
+          {/* Notice Banner */}
+          <AnimatePresence>
+            {noticeMessage && (
+              <motion.div
+                initial={{ opacity: 0, height: 0, marginBottom: 0 }}
+                animate={{ opacity: 1, height: 'auto', marginBottom: 24 }}
+                exit={{ opacity: 0, height: 0, marginBottom: 0 }}
+                transition={{ duration: 0.2 }}
+                className="overflow-hidden"
+              >
+                <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-start gap-3">
+                  <svg className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                  <p className="text-sm text-emerald-800 leading-snug">{noticeMessage}</p>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {mode === 'signin' && (
+            <>
           {/* Social Auth Providers */}
           <div className="grid grid-cols-2 gap-3 mb-6">
             <button
@@ -262,52 +327,14 @@ export default function FacultyLoginPage() {
             </div>
             <div className="relative flex justify-center text-xs uppercase">
               <span className="bg-white px-3 text-slate-500 font-medium tracking-wider">
-                Or institutional credentials
+                Or continue with institutional email
               </span>
             </div>
           </div>
+            </>
+          )}
 
-          {/* Morphing Form Inputs */}
           <form onSubmit={handleSubmit} className="space-y-4">
-            <AnimatePresence initial={false} mode="wait">
-              {mode === 'signup' && (
-                <motion.div
-                  key="faculty-signup-fields"
-                  initial={{ opacity: 0, height: 0, y: -8 }}
-                  animate={{ opacity: 1, height: 'auto', y: 0 }}
-                  exit={{ opacity: 0, height: 0, y: -8 }}
-                  transition={{ duration: 0.22, ease: 'easeOut' }}
-                  className="space-y-4 overflow-hidden"
-                >
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                      Faculty Full Name
-                    </label>
-                    <input
-                      type="text"
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Prof. Marcus Sterling"
-                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/20 focus:border-slate-900 transition-colors"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                      Academic Department
-                    </label>
-                    <input
-                      type="text"
-                      value={department}
-                      onChange={(e) => setDepartment(e.target.value)}
-                      placeholder="Computer Science & Engineering"
-                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/20 focus:border-slate-900 transition-colors"
-                    />
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
                 Institutional Email
@@ -318,29 +345,38 @@ export default function FacultyLoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="faculty@srec.ac.in"
-                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/20 focus:border-slate-900 transition-colors"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#8B3A62]/20 focus:border-[#8B3A62] transition-colors"
               />
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                  Password
-                </label>
-                {mode === 'signin' && (
-                  <span className="text-xs text-slate-700 hover:underline cursor-pointer">
-                    Forgot password?
-                  </span>
-                )}
-              </div>
-              <div className="relative">
+            {mode !== 'forgot' && (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                    Password
+                  </label>
+                  {mode === 'signin' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMessage(null)
+                        setNoticeMessage(null)
+                        setMode('forgot')
+                      }}
+                      className="text-xs text-[#8B3A62] hover:underline cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••••••"
-                  className="w-full pl-3.5 pr-11 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/20 focus:border-slate-900 transition-colors font-mono"
+                  className="w-full pl-3.5 pr-11 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#8B3A62]/20 focus:border-[#8B3A62] transition-colors font-mono"
                 />
                 <button
                   type="button"
@@ -362,13 +398,14 @@ export default function FacultyLoginPage() {
                   )}
                 </button>
               </div>
-            </div>
+              </div>
+            )}
 
             <motion.button
               whileTap={{ scale: 0.985 }}
               type="submit"
               disabled={submitting}
-              className="w-full mt-2 py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors shadow-xs flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              className="w-full mt-2 py-2.5 px-4 rounded-lg bg-[#8B3A62] hover:bg-[#722F50] text-white text-sm font-semibold transition-colors shadow-xs flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
             >
               {submitting ? (
                 <>
@@ -376,53 +413,40 @@ export default function FacultyLoginPage() {
                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                   </svg>
-                  <span>Authenticating...</span>
+                  <span>
+                    {mode === 'signin'
+                      ? 'Signing in...'
+                      : mode === 'signup'
+                        ? 'Creating account...'
+                        : 'Sending reset link...'}
+                  </span>
                 </>
               ) : mode === 'signin' ? (
-                'Sign In to Faculty Console'
+                'Sign In'
+              ) : mode === 'signup' ? (
+                'Create Account'
               ) : (
-                'Register Faculty Profile'
+                'Send Reset Link'
               )}
             </motion.button>
-          </form>
 
-          {/* Toggle Sign In / Sign Up */}
-          <div className="mt-6 pt-5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-            <span>
-              {mode === 'signin' ? 'New faculty member?' : 'Already registered?'}
-            </span>
             <button
               type="button"
               onClick={() => {
                 setErrorMessage(null)
+                setNoticeMessage(null)
                 setMode(mode === 'signin' ? 'signup' : 'signin')
               }}
-              className="font-semibold text-slate-900 hover:text-slate-700 transition-colors cursor-pointer"
+              disabled={submitting}
+              className="w-full py-2 px-4 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-600 hover:text-[#8B3A62] transition-colors disabled:opacity-60 cursor-pointer"
             >
-              {mode === 'signin' ? 'Register faculty profile' : 'Sign in instead'}
+              {mode === 'signin'
+                ? "Don't have an account? Create Account"
+                : mode === 'signup'
+                  ? 'Already have an account? Sign In'
+                  : 'Back to Sign In'}
             </button>
-          </div>
-        </motion.div>
-
-        {/* Student Navigation Anchor */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.2, duration: 0.3 }}
-          className="mt-6 text-center"
-        >
-          <p className="text-xs text-slate-500">
-            Are you a student learner?{' '}
-            <Link
-              href="/login"
-              className="font-semibold text-[#8B3A62] hover:underline inline-flex items-center gap-1"
-            >
-              <span>Go to Student Portal</span>
-              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-              </svg>
-            </Link>
-          </p>
+          </form>
         </motion.div>
       </div>
     </main>

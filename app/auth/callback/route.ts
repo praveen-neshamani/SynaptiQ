@@ -6,6 +6,7 @@ export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url)
   const code = requestUrl.searchParams.get('code')
   const next = requestUrl.searchParams.get('next') ?? '/dashboard'
+  const methodParam = requestUrl.searchParams.get('method')
 
   // Ensure robust origin resolution behind Vercel load balancers
   const forwardedHost = request.headers.get('x-forwarded-host')
@@ -47,19 +48,51 @@ export async function GET(request: NextRequest) {
 
     if (!error) {
       const { data: { user } } = await supabase.auth.getUser()
-      let role = user?.user_metadata?.role || 'student'
-
-      // If the user initiated OAuth from the Faculty Portal, ensure their session role is 'faculty'
-      if (next.startsWith('/faculty') && role !== 'faculty') {
-        const { data: updated } = await supabase.auth.updateUser({
-          data: { role: 'faculty' },
-        })
-        role = updated.user?.user_metadata?.role || 'faculty'
+      // SECURITY: Read role from the protected profiles table. Never self-promote from the URL.
+      let role = 'student'
+      if (user) {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', user.id)
+          .maybeSingle()
+        if (profile?.role === 'faculty' || profile?.role === 'admin') {
+          role = profile.role
+        }
       }
 
-      // Decide destination based on role and requested path
+      // A student account must not enter the faculty console, whether the
+      // sign-in method was email, Google, or GitHub. Clear the session and
+      // return to the faculty login with a method-specific alert.
+      if (role === 'student' && next.startsWith('/faculty')) {
+        const provider = user?.app_metadata?.provider
+        const signInMethod =
+          provider === 'google' || provider === 'github'
+            ? provider
+            : methodParam === 'google' || methodParam === 'github'
+              ? methodParam
+              : 'email'
+
+        const { error: signOutError } = await supabase.auth.signOut()
+        if (signOutError) {
+          // Ensure the rejected non-faculty session is cleared even if the revoke request fails.
+          await supabase.auth.signOut({ scope: 'local' })
+        }
+
+        const invalidUrl = new URL('/faculty/login', origin)
+        invalidUrl.searchParams.set('error', 'invalid_faculty')
+        invalidUrl.searchParams.set('method', signInMethod)
+
+        const response = NextResponse.redirect(invalidUrl)
+        cookiesToSetOnResponse.forEach(({ name, value, options }) => {
+          response.cookies.set(name, value, options)
+        })
+        return response
+      }
+
+      // Decide destination based on verified role and requested path
       let destination = next
-      if (role === 'faculty' && next === '/dashboard') {
+      if ((role === 'faculty' || role === 'admin') && next === '/dashboard') {
         destination = '/faculty/analytics'
       }
 
@@ -79,6 +112,18 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // Return the user to login with error indicator if exchange failed
-  return NextResponse.redirect(new URL('/login?error=auth_callback_failed', origin))
+  // Return the user to login (or reset flow) with error indicator if exchange failed
+  if (next === '/reset-password') {
+    return NextResponse.redirect(new URL('/reset-password?error=invalid_link', origin))
+  }
+
+  const failureUrl = new URL(next.startsWith('/faculty') ? '/faculty/login' : '/login', origin)
+  failureUrl.searchParams.set('error', 'auth_callback_failed')
+  if (next.startsWith('/faculty')) {
+    failureUrl.searchParams.set(
+      'method',
+      methodParam === 'google' || methodParam === 'github' ? methodParam : 'email'
+    )
+  }
+  return NextResponse.redirect(failureUrl)
 }

@@ -37,6 +37,7 @@ export async function updateSession(request: NextRequest) {
   const isPublicPath =
     pathname === '/login' ||
     pathname === '/faculty/login' ||
+    pathname === '/reset-password' ||
     pathname.startsWith('/auth/callback') ||
     pathname.startsWith('/api/auth') ||
     pathname.startsWith('/_next') ||
@@ -69,18 +70,35 @@ export async function updateSession(request: NextRequest) {
 
   // If user is logged in and visits login pages, redirect to respective dashboard
   if (user) {
-    const role = (user.user_metadata?.role as string) || 'student'
+    // SECURITY: Role comes from the protected profiles table, never from user-editable auth metadata.
+    let role = 'student'
+    try {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .maybeSingle()
+      if (profile?.role === 'faculty' || profile?.role === 'admin') {
+        role = profile.role
+      }
+    } catch {
+      role = 'student'
+    }
 
     if (pathname === '/login') {
-      return createRedirectResponse(role === 'faculty' ? '/faculty/analytics' : '/dashboard')
+      return createRedirectResponse(role === 'faculty' || role === 'admin' ? '/faculty/analytics' : '/dashboard')
     }
 
     if (pathname === '/faculty/login') {
-      return createRedirectResponse('/faculty/analytics')
+      if (role === 'faculty' || role === 'admin') {
+        return createRedirectResponse('/faculty/analytics')
+      }
+      // Let the login page clear a non-faculty session and display a method-aware alert.
+      return supabaseResponse
     }
 
     // Role protection: if a student tries to access /faculty/analytics, redirect to /dashboard
-    if (pathname.startsWith('/faculty') && role !== 'faculty') {
+    if (pathname.startsWith('/faculty') && role !== 'faculty' && role !== 'admin') {
       return createRedirectResponse('/dashboard')
     }
   }

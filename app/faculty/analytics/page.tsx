@@ -9,6 +9,7 @@ import CompetencyDonutChart from '@/components/faculty/CompetencyDonutChart'
 import InterventionJourneyCard from '@/components/faculty/InterventionJourneyCard'
 import InterventionEffectivenessChart from '@/components/faculty/InterventionEffectivenessChart'
 import ActionableInsightsPanel from '@/components/faculty/ActionableInsightsPanel'
+import AiteExperimentPanel from '@/components/faculty/AiteExperimentPanel'
 import { facultyDemoData, getFacultyCourseData } from '@/lib/facultyData'
 
 export default function FacultyAnalyticsPage() {
@@ -84,6 +85,9 @@ export default function FacultyAnalyticsPage() {
             />
           </div>
         </div>
+
+        {/* ── Live AITE Experiment & Modality Telemetry ───── */}
+        <AiteExperimentPanel />
 
         {/* ── Section 5: Actionable Insights & Recommendations ── */}
         <ActionableInsightsPanel insights={data.insights} />

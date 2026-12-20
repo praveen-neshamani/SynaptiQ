@@ -14,15 +14,13 @@ export async function chatWithAxonBuddy(prompt: string): Promise<string> {
     throw new Error('OPENROUTER_API_KEY not found in environment variables. Please add it to .env.local')
   }
 
-  const systemPrompt = `You are AxonBuddy 🧠, a friendly AI tutor for SynaptiQ learning platform.
+  const systemPrompt = `You are AxonBuddy, a Socratic AI tutor for SynaptiQ.
 
 Your role:
-- Explain concepts in simple, clear language
-- Use analogies and real-world examples
-- Be encouraging and positive
-- Keep explanations concise (2-3 sentences)
-- Focus on WHY the correct answer is right
-- Help students learn from mistakes`
+- Guide the student ONE step at a time using hints and conceptual questions rather than immediately handing over the complete answer.
+- Explain concepts in simple, clear language using concrete examples.
+- Keep responses concise (2-4 sentences).
+- Help the student notice the flaw in their reasoning so they arrive at the right answer themselves.`
 
   try {
     console.log('Calling OpenRouter API with Gemini...')
@@ -93,17 +91,13 @@ Question ${i + 1}: ${q.question}
   return `The student just watched a video about: "${videoTitle}"
 Topic: ${videoConcept}
 
-They got these questions wrong:
+They missed these diagnostic questions:
 ${questionsText}
 
-Please:
-1. Start with brief encouragement
-2. For each wrong question, explain WHY the correct answer is right
-3. Use a simple analogy or real-world example
-4. Give a quick memory tip
-5. End with motivation to keep learning
-
-Keep it friendly, concise, and helpful!`
+Please act as a Socratic hint tutor:
+1. Give brief encouragement without immediately spoiling all final answers
+2. Give a single guiding hint and analogy for each missed question so the student can reason out the fix
+3. Ask one quick check-in question to verify they spotted the key idea`
 }
 
 // Helper to generate explanation for a single wrong answer
@@ -114,13 +108,10 @@ export function generateSingleExplanationPrompt(
 ): string {
   return `Question: ${question}
 
-❌ Student's Answer: ${userAnswer}
-✅ Correct Answer: ${correctAnswer}
+Student's Attempt: ${userAnswer}
+Target Concept Answer (for your hint guidance — do NOT reveal directly in the first hint): ${correctAnswer}
 
-Please explain in 2-3 clear sentences:
-1. Why the correct answer is right
-2. Why the student's answer is wrong (if applicable)
-3. A simple tip to remember this concept
-
-Be encouraging and educational!`
+In 2-3 clear sentences:
+1. Point out what assumption in the student's attempt breaks down
+2. Give ONE small step-by-step hint that guides them toward the right reasoning without dumping the answer.`
 }

@@ -16,6 +16,8 @@ export interface UserProfile {
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState<boolean>(true)
+  const [profileRole, setProfileRole] = useState<'student' | 'faculty' | 'admin'>('student')
+  const [profileLoading, setProfileLoading] = useState<boolean>(true)
   const router = useRouter()
 
   const refreshUser = useCallback(async () => {
@@ -46,7 +48,38 @@ export function useAuth() {
     }
   }, [refreshUser])
 
-  const userRole = (user?.user_metadata?.role as 'student' | 'faculty' | 'admin') || 'student'
+  // SECURITY: Role is read from the protected profiles table, not from user-editable metadata.
+  useEffect(() => {
+    let active = true
+    if (!user) {
+      setProfileRole('student')
+      setProfileLoading(false)
+      return
+    }
+    setProfileLoading(true)
+    void (async () => {
+      try {
+        const { data } = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', user.id)
+          .maybeSingle()
+        if (!active) return
+        const dbRole = data?.role
+        setProfileRole(dbRole === 'faculty' || dbRole === 'admin' ? dbRole : 'student')
+      } catch {
+        if (!active) return
+        setProfileRole('student')
+      } finally {
+        if (active) setProfileLoading(false)
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [user])
+
+  const userRole = profileRole
   const displayName = user?.user_metadata?.full_name || user?.user_metadata?.name || (user?.email ? user.email.split('@')[0] : '')
 
   const signOut = async () => {
@@ -62,13 +95,18 @@ export function useAuth() {
     })
   }
 
-  const signUpWithEmail = async (email: string, password: string, role: 'student' | 'faculty' = 'student', fullName?: string) => {
+  const signUpWithEmail = async (
+    email: string,
+    password: string,
+    _role: 'student' | 'faculty' = 'student',
+    fullName?: string
+  ) => {
+    // Role is intentionally NOT sent: new profiles always start as 'student' server-side.
     return await supabase.auth.signUp({
       email,
       password,
       options: {
         data: {
-          role,
           full_name: fullName || email.split('@')[0],
         },
       },
@@ -82,7 +120,7 @@ export function useAuth() {
     return await supabase.auth.signInWithOAuth({
       provider,
       options: {
-        redirectTo: `${origin}/auth/callback?next=${encodeURIComponent(nextDestination)}`,
+        redirectTo: `${origin}/auth/callback?next=${encodeURIComponent(nextDestination)}&method=${provider}`,
         queryParams: {
           access_type: 'offline',
           prompt: 'consent',
@@ -95,7 +133,7 @@ export function useAuth() {
     user,
     role: userRole,
     displayName,
-    loading,
+    loading: loading || profileLoading,
     signOut,
     signInWithEmail,
     signUpWithEmail,

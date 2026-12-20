@@ -1,3 +1,14 @@
+<!-- PROJECT ACTIVITY RULE START -->
+## Mandatory Session Context & Activity Tracking
+
+1. **Read `PROJECT_ACTIVITY.md` first in every new session:** Before exploring code or planning edits, read `PROJECT_ACTIVITY.md` at the repository root to load complete context on the project's architecture, directory structure, auth/storage setup, beginner `VisualTracer`, real AITE Phase 1 invariants, and past changes.
+2. **Keep `PROJECT_ACTIVITY.md` up to date:** Whenever you implement features, restructure files, fix bugs, or modify configuration/schema, append a dated entry to **Section 6 (Activity Log)** in `PROJECT_ACTIVITY.md` and update the relevant architecture/setup sections if paths or behavior changed.
+3. **Preserve core invariants:**
+   - Do not push to Git or deploy to Vercel unless explicitly instructed by the user.
+   - Keep UI emoji-free (use clean SVG icons), two-tier typography (`Inter` + `JetBrains Mono`), and a `12px` minimum text size floor.
+   - Keep `aite_events` append-only and never treat activity completion (`VisualTracer`, simulator, flashcards, video) as competency mastery—only unseen `post` / `delayed` quiz scores count.
+<!-- PROJECT ACTIVITY RULE END -->
+
 <!-- VERCEL BEST PRACTICES START -->
 ## Best practices for developing on Vercel
 
