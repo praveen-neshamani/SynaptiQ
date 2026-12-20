@@ -1,8 +1,9 @@
 import './globals.css'
+import AuthProvider from '@/components/AuthProvider'
 
 export const metadata = {
-  title: 'SynaptiQ — Adaptive Neural Learning Cockpit',
-  description: 'AI-driven personalized computer science learning and analytics platform',
+  title: 'SynaptiQ',
+  description: 'AI Learning Platform',
 }
 
 export default function RootLayout({
@@ -11,10 +12,13 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className="antialiased" suppressHydrationWarning>
-        {children}
+    <html lang="en">
+      <body>
+        <AuthProvider>
+          {children}
+        </AuthProvider>
       </body>
     </html>
   )
 }
+

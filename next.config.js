@@ -1,10 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   webpack: (config, { isServer }) => {
-    config.resolve.fallback = {
-      ...config.resolve.fallback,
-      encoding: false,
-    }
     if (!isServer) {
       config.resolve.fallback = {
         ...config.resolve.fallback,
@@ -13,6 +9,7 @@ const nextConfig = {
         tls: false,
         crypto: false,
         'node-fetch': false,
+        encoding: false,
       }
     }
     return config

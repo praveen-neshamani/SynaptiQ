@@ -30,7 +30,7 @@ The platform is split into two primary areas:
 - **Framework**: Next.js 14 (App Router)
 - **Language**: TypeScript
 - **Styling**: Tailwind CSS
-- **Authentication**: Supabase Auth (@supabase/ssr)
+- **Authentication**: NextAuth.js
 - **Database / Storage**: Supabase
 - **Computer Vision**: face-api.js (Tiny Face Detector models loaded from `public/models`)
 - **LLM Integration**: OpenRouter API (`@/lib/openrouter.ts`)
