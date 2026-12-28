@@ -1,19 +1,13 @@
-'use client'
+import { redirect } from 'next/navigation'
+import { getAuraSession } from '@/lib/auth/guards'
+import { getDefaultHomeForRole } from '@/lib/auth/types'
 
-import { useEffect, useState } from 'react'
-import { supabase } from '@/lib/supabase'
-import { useRouter } from 'next/navigation'
+export const dynamic = 'force-dynamic'
 
-export default function Home() {
-  const router = useRouter()
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    // Temporarily bypass login — navigate directly to dashboard
-    router.push('/dashboard')
-  }, [router])
-
-  return null
-
-  return null
+export default async function Home() {
+  const user = await getAuraSession()
+  if (!user) {
+    redirect('/login')
+  }
+  redirect(getDefaultHomeForRole(user.primaryRole))
 }

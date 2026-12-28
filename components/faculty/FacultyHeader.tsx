@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
+import { signOut, useSession } from 'next-auth/react'
 
 interface FacultyHeaderProps {
   facultyName: string
@@ -18,8 +19,10 @@ export default function FacultyHeader({
   lastUpdated,
   onCourseChange,
 }: FacultyHeaderProps) {
+  const { data: session } = useSession()
   const [selectedCourse, setSelectedCourse] = useState(courseName)
   const [liveTime, setLiveTime] = useState<string>('')
+  const displayedFacultyName = session?.user?.name || session?.user?.email || facultyName
 
   // Synchronize selectedCourse with courseName prop
   useEffect(() => {
@@ -111,8 +114,17 @@ export default function FacultyHeader({
             {/* Faculty Profile */}
             <div className="bg-white/15 border border-white/25 rounded-lg px-3 py-1.5 text-right hidden sm:block">
               <div className="text-xs text-white/80 font-medium">Faculty</div>
-              <div className="text-xs font-semibold text-white">{facultyName}</div>
+              <div className="text-xs font-semibold text-white">{displayedFacultyName}</div>
             </div>
+
+            {/* Sign Out */}
+            <button
+              type="button"
+              onClick={() => signOut({ callbackUrl: '/login' })}
+              className="bg-white/15 hover:bg-white/25 border border-white/30 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer"
+            >
+              Sign Out
+            </button>
 
             {/* Consolidated Live Status Indicator */}
             <div className="flex items-center gap-2 bg-white/15 border border-white/25 rounded-lg px-3 py-1.5 shadow-xs">

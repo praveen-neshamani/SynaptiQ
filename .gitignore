@@ -46,3 +46,9 @@ next-env.d.ts
 *.mkv
 *.mov
 *.avi
+
+# python (services/aura-engine)
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+*.pyc

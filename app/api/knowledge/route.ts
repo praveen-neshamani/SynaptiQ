@@ -7,6 +7,7 @@
 // ─────────────────────────────────────────────────────────────
 
 import { NextResponse } from 'next/server'
+import { requireAuth } from '@/lib/auth/guards'
 
 const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const MODEL = 'openai/gpt-3.5-turbo'
@@ -40,6 +41,9 @@ async function callAI(prompt: string): Promise<string> {
 // { mode: 'detect_weakness', concept: string, question: string, userAnswer: string, correctAnswer: string }
 // ─────────────────────────────────────────────────────────────
 export async function POST(req: Request) {
+  const { error: authError } = await requireAuth()
+  if (authError) return authError
+
   const body = await req.json()
   const { mode } = body
 

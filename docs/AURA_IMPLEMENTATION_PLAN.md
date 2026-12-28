@@ -51,12 +51,14 @@ Learners / Faculty / Admin
   - Document PostgreSQL → Neo4j transactional outbox reconciliation and SQL views for faculty analytics.
 - **Approval Gate:** **STOP before creating/applying any database migrations until the user approves the schema.**
 
-### Phase 3 — Schema Approval & Initial Migrations
-- Create versioned SQL migration files + idempotent seed script (`scripts/seed-dsa.ts`).
-- Apply to staging Supabase Free project first; verify constraints, indexes, and RLS policies.
-- Confirm pgvector extension and verify free-tier storage/pause limits.
+### Phase 3 — User Approval of Schema & Migration Plan
+- **Status:** Completed (`2026-12-21`) via versioned SQL migrations `supabase/migrations/202612210001`–`0005` applied to Supabase project `byarghndcbqsrixgrrzn` in isolated schema `aura`.
+- Create versioned SQL migration files + idempotent seed migration (`202612210005_aura_seed_reference_and_dsa_chapters.sql`).
+- Apply to staging/pilot Supabase Free project; verify constraints, indexes, and RLS policies.
+- Confirm `pgvector` extension (`0.8.2`) and verify free-tier storage/pause limits.
 
 ### Phase 4 — Persistent Authentication, Roles & Access Control
+- **Status:** Completed (`2026-12-21`).
 - Retain **NextAuth.js** per §2.4; replace mock Credentials provider in `app/api/auth/[...nextauth]/route.ts` with PostgreSQL user lookup + Argon2/bcrypt password hashing.
 - Configure Google & GitHub OAuth account linking.
 - Enforce server-side RBAC (`student`, `faculty`, `admin`) across all `/api/v1/*` routes and middleware.
@@ -64,20 +66,23 @@ Learners / Faculty / Admin
 - **Acceptance Test:** 100% of unauthorized/cross-role/cross-course access tests rejected.
 
 ### Phase 5 — Curriculum Data Model & Initial 10-Chapter DSA Course
+- **Status:** Seeded & APIs implemented (`2026-12-24`); 40 video slots remain `draft` awaiting Google Drive links (or YouTube IDs).
 - Seed exactly **10 chapters**: Arrays, Stack, Queue, Linked List, Graph, Graph Traversals, Searching Algorithms, Sorting Algorithms, Two Pointers, Sliding Window.
 - Create stable concept IDs, branching/cross-chapter `PREREQUISITE_OF` edges (never assuming chapter order = prerequisite order), and `LearningObjective`s.
 - Model 4 target video segments per chapter (**Fundamentals, Operations/Working, Time & Space Complexity, Applications & Problem Solving** — 40 segments total) storing YouTube unlisted video IDs & metadata only.
 - Expose `/api/v1/courses` and `/api/v1/concepts` backed by PostgreSQL (existing static TS files preserved as seed inputs).
 
 ### Phase 6 — Assessment Engine & Durable Submission Persistence
+- **Status:** Completed (`2026-12-24`) via `aura_0007_dsa_assessment_seed`, `lib/assessment/*`, and 7 `/api/v1/{assessments,submissions}/*` routes (Judge0 CE optional via `JUDGE0_API_URL`; code submissions persist safely even when unavailable).
 - Implement exactly 5 categories: **Objective** (MCQ, multi-select, true/false), **Programming** (code + isolated execution + private test cases), **Application** (scenario + rubric-grounded semantic evaluation), **Diagnostic** (prerequisite vs target probes), and **Adaptive**.
 - Persist every submission in PostgreSQL *before* calling Judge0, OpenRouter, or FastAPI (zero silent submission loss).
 - Handle skipped questions distinctly (`status = 'skipped'`, `is_correct = NULL`, never penalized as incorrect).
 - Capture selective pre-submit confidence (diagnostics, every 3–5 questions, major evaluations, mismatch triggers) and response time.
 - Integrate Judge0 CE securely (isolated execution, time/memory/network limits, hidden private test cases, rate limiting, `service_unavailable` preservation).
 
-### Phase 7 — FastAPI Service Setup & Mastery Estimator
-- Scaffold stateless **FastAPI** service with OpenAPI docs, correlation IDs, `/health` & `/ready` endpoints, and short-lived service auth.
+### Phase 7 — Mastery Estimator & Evidence History
+- **Status:** Completed (`2026-12-25`) via standalone stateless FastAPI `services/aura-engine/` (`9/9 pytest` passing), FastAPI-only client (`lib/mastery/*`, fails loudly with `503` if engine offline), and `/api/v1/mastery{,/recompute}`.
+- Scaffold stateless **FastAPI** adaptive service (or approved equivalent compute path per §22 #3) with OpenAPI docs, correlation IDs, `/health` & `/ready` endpoints, and short-lived service auth.
 - Implement interpretable Bayesian Mastery Estimator (`P(K|E)`):
   - Configurable difficulty weights (starting: Easy `0.5/1.0`, Medium `1.0/0.7`, Difficult `1.5/0.4`).
   - Hint-decay multiplier `W_h = exp(-lambda_h * H)` distinguishing nudges vs reveals, applied once per attempt.
@@ -87,11 +92,13 @@ Learners / Faculty / Admin
 - Persist versioned `mastery_evidence` and `mastery_history` via Next.js BFF.
 
 ### Phase 8 — Diagnostic Engine & Probabilistic Knowledge Graph (PKG)
+- **Status:** Completed (`2026-12-25`) — PKG core, `aura.graph_outbox` reconciler, `/api/v1/pkg{,/sync}`, solar-system `PkgSolarGraph`, FastAPI 3-way Diagnostic Engine (`POST /internal/v1/diagnostics/evaluate`, `18/18 pytest`), and FastAPI-only `POST /api/v1/diagnostics`. *(Live Neo4j sync requires `POST /api/v1/pkg/sync` once AuraDB constraints are created.)*
 - Stand up Neo4j AuraDB Free with labelled property graph (8 node types, 8 relationship types) synced from PostgreSQL via `graph_outbox` reconciler.
 - Implement 3-way Diagnostic Engine distinguishing: `prerequisite_gap`, `target_concept_difficulty`, and `inconclusive`.
 - Never treat one wrong answer as a prerequisite gap; run targeted prerequisite probes first and fall back to PostgreSQL `concept_prerequisites` if Neo4j is unavailable.
 
 ### Phase 9 — AITE (4-Stage Pipeline + LinUCB + Safety Guardrails)
+- **Status:** Completed (`2026-12-25`) — FastAPI `POST /internal/v1/aite/{select,update}` (`26/26 pytest`), per-arm warm-up Tiers 0/1/2, fatigue after hard eligibility, FastAPI-only Next.js BFF `POST /api/v1/interventions{,/outcome}` with recoverable outcome persistence (`aite_outcomes` first + `aite_linucb_updated` audit marker). Zero schema changes.
 - Implement deterministic 4-stage pipeline in FastAPI:
   1. Hard eligibility & safety filter (tool-specific prerequisites, mastery floors, audio/mic checks, 2-turn same-arm cooldown, max 2 consecutive passive arms, safe AI Tutor/Text fallback).
   2. Cold-start tiers: **Tier 0** (`< 3` obs: deterministic mastery-band routing), **Tier 1** (`3–19` obs: cohort/concept priors + active/diagnostic arm >= 1 in 3 steps), **Tier 2** (`>= 20` obs: **LinUCB**, `alpha = 0.50`, discounted updates).
@@ -100,6 +107,7 @@ Learners / Faculty / Admin
 - Rewards: mastery/comprehension accuracy gain (primary), delayed retention/transfer (secondary), small penalty for rapid skip/abandonment. Never optimize clicks or time-on-page.
 
 ### Phase 10 — Adaptive Learning Playlist & Spaced Revision
+- **Status:** Completed (`2026-12-25`) — FastAPI `POST /internal/v1/playlist/next` (`34/34 pytest`), FastAPI-only Next.js BFF `POST /api/v1/playlist` + `GET/POST /api/v1/revisions`, mastery bands (`<0.40`, `0.40–0.69`, `0.70–0.84`, `>=0.85`), Day `1, 3, 5, 7, 14` spaced revision, and idempotency via `aura.system_audit_logs`. Stopped before Phase 11 pending review.
 - Persist `learning_sessions`, `playlist_instances`, `playlist_activities`, and `playlist_transitions` for reliable resume from last valid state.
 - Mastery-band routing (`<40%`, `40–69%`, `70–84%`, `>=85%`).
 - Spaced revision scheduler on **Day 1, 3, 5, 7, and 14**; failed reviews route back to practice/remediation; notifications focus on revisions and milestones.
@@ -123,7 +131,7 @@ Specify contracts, eligibility rules, evidence capture, and error states for all
 - Replace static graph iframes with **space/solar-system animated PKG** (independent nodes initially; insert confirmed prerequisite near center; real edges only; reduced-motion support).
 - Fix **`AttentionTracker.tsx`**: **OFF by default**, explicit opt-in consent, browser-only `face-api.js`, pause/stop controls, auto-stop on session end, local `public/models/`, strictly decoupled from mastery.
 
-### Phase 13 — Faculty Analytics Integration
+### Phase 13 — Faculty Analytics Integration & UI Refresh
 - Replace hardcoded `lib/facultyData.ts` mocks with live `/api/v1/faculty/analytics` SQL views scoped strictly to assigned courses.
 - Show concept mastery distribution, knowledge gaps, progression timelines, assessment performance, intervention history/effectiveness, filters (course/chapter/concept/learner), and loading/error/empty states.
 
@@ -134,20 +142,30 @@ Specify contracts, eligibility rules, evidence capture, and error states for all
 - Outage & recovery drills (OpenRouter down, FastAPI cold start, Neo4j down, Judge0 down, network drop mid-quiz).
 - Privacy audit (PII minimization to LLMs, camera opt-in, code retention expiry).
 
-### Phase 15–17 — Free-Tier Staging, Load/Backup Drills & Pilot Release
+### Phase 15 — Staging Deployment on Approved Free Tiers
 - Verify current free-tier terms & eligibility (**Vercel Hobby non-commercial pilot compliance**, Render Free / Railway free, Supabase Free pause/backup limits, Neo4j AuraDB Free, OpenRouter free models, Judge0 CE quotas).
+- Deploy staging environment using approved free tiers and verify live cross-service integrations.
+
+### Phase 16 — Load, Failure, Backup & Restore Testing
 - Run **50 simulated concurrent learners** load test (simultaneous submissions, playlist decisions, faculty analytics).
+- Execute outage & recovery drills (OpenRouter down, FastAPI cold start, Neo4j down, Judge0 down, network drop mid-quiz).
 - Execute scheduled **PostgreSQL logical export** + **Neo4j Cypher export** and test full restoration drill.
-- Verify all §19.9 mandatory pilot acceptance gates before publishing HTTPS pilot link.
+
+### Phase 17 — Pilot Readiness Review & Public Release
+- Verify all §19.9 mandatory pilot acceptance gates, freeze risky changes, document pilot support/recovery steps, and publish HTTPS pilot link for 30–50 learners.
 
 ---
 
 ## 3. Open Decisions Requiring Your Approval (§22)
 
-1. **Database Schema (Phase 2):** Confirm before any SQL migrations are created.
-2. **Free-tier Hosting Verification:** Confirm Vercel Hobby eligibility for the college pilot (or select a compliant free alternative) + FastAPI host (Render Free vs. Railway).
-3. **Embedding & LLM Model Selection:** Primary + secondary OpenRouter models (and embedding dimension for `pgvector`).
-4. **Judge0 Endpoint Strategy:** Public Judge0 CE vs. self-hosted free container vs. quota limits.
-5. **Backup Destination & Practical RPO/RTO:** Confirm storage target for logical PG + Neo4j exports.
-6. **Mastery Calibration Priors:** Initial Bayes priors/slips/guesses, `lambda_h`, and concept `decay_lambda`.
-7. **Pilot Evaluation Protocol:** Control vs. AURA comparison design & statistical reporting plan.
+1. **Complete Physical Database Schema, Indexes, Constraints & RLS Policies:** *(Approved & applied in Phase 3 via `aura_0001`–`0005`.)*
+2. **Exact Provider Selection & Free-Tier Eligibility:** Verify current terms (incl. Vercel Hobby non-commercial pilot eligibility) and approve providers.
+3. **FastAPI Hosting Choice vs. Next.js Server Routes:** Test cold-start/resource reliability; obtain approval before changing the agreed architecture.
+4. **Exact Neo4j Synchronization & Reconciliation Implementation:** Transactional `graph_outbox` worker design (schema table ready; worker TBD in Phase 8).
+5. **Mastery Estimator Calibration:** Priors, likelihoods, hint coefficient (`lambda_h`), and concept `decay_lambda` validated with evidence.
+6. **Exact AI Model Choices & Fallback Models:** Verify OpenRouter availability, terms, rate limits, and embedding dimension for `pgvector`.
+7. **Judge0 Deployment/Endpoint Strategy:** Validate endpoint reliability, quotas, terms, and security before pilot.
+8. **Backup Destination & Practical RPO/RTO:** Confirm free-tier export storage target and test restoration.
+9. **Final Pilot Evaluation Protocol & Statistical Analysis:** Agree before collecting pilot data.
+
+> Do not block unrelated implementation while waiting for non-dependent decisions; **do** block migrations, paid-service activation, and material architecture changes until approved.

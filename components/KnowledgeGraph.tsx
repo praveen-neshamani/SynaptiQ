@@ -1,80 +1,61 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useMemo } from 'react'
 import { CourseVideo } from '@/lib/courseData'
+import PkgSolarGraph from '@/components/pkg/PkgSolarGraph'
 
 interface Props {
   playlist: CourseVideo[]
   currentIndex: number
   newlyInsertedId: string | null
+  courseId?: string
 }
 
-export default function KnowledgeGraph({ playlist, currentIndex, newlyInsertedId }: Props) {
-  const iframeRef = useRef<HTMLIFrameElement>(null)
+// Map legacy static course video IDs onto stable `aura.concepts` IDs.
+const LEGACY_TO_CONCEPT_ID: Record<string, string> = {
+  bfs: 'bfs-traversal',
+  dfs: 'dfs-traversal',
+  fund_queue: 'queue-operations',
+  fund_stack: 'stack-operations',
+  insertion_sort: 'basic-sorting',
+  fund_array: 'arr-memory-indexing',
+}
+
+export default function KnowledgeGraph({
+  playlist,
+  currentIndex,
+  newlyInsertedId,
+  courseId = 'dsa-101',
+}: Props) {
   const currentVideo = playlist[currentIndex]
 
-  const getGraphUrl = () => {
-    if (!currentVideo) return '/knowledge-graphs/bfs-initial.html'
+  const { focusConceptId, confirmedGapIds } = useMemo(() => {
+    const focus = currentVideo ? LEGACY_TO_CONCEPT_ID[currentVideo.id] ?? null : null
+    const gaps: string[] = []
 
-    const videoId = currentVideo.id
-    
-    const hasFundamental = playlist.some(v => 
-      v.isFundamental && v.insertedAfter === videoId
-    )
-
-    const graphMap: Record<string, { initial: string; withFundamental: string }> = {
-      'bfs': {
-        initial: '/knowledge-graphs/bfs-initial.html',
-        withFundamental: '/knowledge-graphs/bfs-with-queue.html'
-      },
-      'dfs': {
-        initial: '/knowledge-graphs/dfs-initial.html',
-        withFundamental: '/knowledge-graphs/dfs-with-stack.html'
-      },
-      'bst': {
-        initial: '/knowledge-graphs/bst-initial.html',
-        withFundamental: '/knowledge-graphs/bst-with-tree.html'
+    if (currentVideo) {
+      for (const item of playlist) {
+        if (item.isFundamental && item.insertedAfter === currentVideo.id) {
+          const mapped = LEGACY_TO_CONCEPT_ID[item.id]
+          if (mapped && !gaps.includes(mapped)) gaps.push(mapped)
+        }
       }
     }
 
-    const graph = graphMap[videoId]
-    if (!graph) return '/knowledge-graphs/bfs-initial.html'
-
-    return hasFundamental ? graph.withFundamental : graph.initial
-  }
-
-  const graphUrl = getGraphUrl()
-
-  useEffect(() => {
-    if (iframeRef.current) {
-      iframeRef.current.src = graphUrl
+    if (newlyInsertedId) {
+      const mapped = LEGACY_TO_CONCEPT_ID[newlyInsertedId]
+      if (mapped && !gaps.includes(mapped)) gaps.push(mapped)
     }
-  }, [graphUrl, newlyInsertedId])
+
+    return { focusConceptId: focus, confirmedGapIds: gaps }
+  }, [playlist, currentVideo, newlyInsertedId])
 
   return (
-    <div style={{
-      width: '100%',
-      height: '100%',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      background: '#F5F5F0',
-      overflow: 'hidden',
-      padding: '20px', // Added padding to ensure the graph respects the outer box borders
-      boxSizing: 'border-box', // Ensures padding doesn't push the container past 100%
-    }}>
-      <iframe
-        ref={iframeRef}
-        src={graphUrl}
-        style={{
-          width: '100%', // Changed from fixed 400px
-          height: '100%', // Changed from fixed 300px
-          border: 'none',
-          display: 'block',
-          borderRadius: '8px',
-          // Removed transform: scale(0.95) to prevent any unnatural clipping
-        }}
-        title="Knowledge Graph"
+    <div className="w-full h-full bg-[#F5F5F0] p-4 box-border overflow-hidden">
+      <PkgSolarGraph
+        courseId={courseId}
+        focusConceptId={focusConceptId}
+        confirmedGapIds={confirmedGapIds}
       />
     </div>
   )

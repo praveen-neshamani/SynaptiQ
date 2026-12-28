@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server'
+import { requireAuth } from '@/lib/auth/guards'
 import { chatWithAxonBuddy, generateQuizHelpPrompt, generateSingleExplanationPrompt } from '@/lib/openrouter'
 
 export async function POST(req: Request) {
+  const { error: authError } = await requireAuth()
+  if (authError) return authError
+
   console.log('\n=== EXPLAIN API CALLED ===')
   try {
     const body = await req.json()

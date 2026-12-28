@@ -6,184 +6,136 @@
 
 ## 1. Project Overview
 
-**SynaptiQ** (research framework: **Project AURA — Adaptive Understanding and Reinforcement Assistant**) is a Next.js + Supabase adaptive Computer Science & DSA Learning Management System.
+**SynaptiQ — Project AURA (Adaptive Unified Resource & Assessment)** is a Next.js 14 + stateless FastAPI + Supabase PostgreSQL (`aura` schema + `pgvector`) + optional Neo4j AuraDB Free adaptive DSA Learning Management System targeting a **30–50 learner college pilot** on free-tier-first hosting.
 
-Its central research contribution is the **Adaptive Intervention Transition Engine (AITE)**: instead of static learning paths or repeating a failed video, AITE diagnoses failure on a pre-test, assigns students via sticky A/B randomization (`control` vs `aite`), selects an alternative tagged instructional modality via a pooled per-concept bandit ($\varepsilon$-greedy with exact propensity logging), measures learning strictly on **unseen equivalent post-intervention & delayed-retention questions**, and feeds outcomes back into faculty analytics with 95% Wilson confidence intervals.
+- **Canonical spec:** `projectdetails (1).md` (strict source of truth — do not invent unrequested features/fallbacks without asking the user).
+- **Implementation plan:** `docs/AURA_IMPLEMENTATION_PLAN.md` (17 phases matching `projectdetails (1).md` §20 & §22).
+- **Archived prior build:** Pushed separately to `origin/partail-build` (`6a8fdf1`, Supabase Auth + AITE Phase 0/1/2 + `VisualTracer`). **Never mix or confuse `partail-build` code/tables (`public.*`) with `main` (`aura.*`).**
+- **Current Progress:** **Phases 1–10 complete & verified (2026-12-25). STOPPED BEFORE PHASE 11** pending user review and approval.
 
 ---
 
 ## 2. Tech Stack & Environment Rules
 
-- **Framework:** Next.js `14.2.35` (App Router), React `18.3.1`, TypeScript `5.7.3`
-- **Styling:** Tailwind CSS `4.0.9`, Inter (UI) & JetBrains Mono (Code), Porcelain (`#F5F5F0`) + Burgundy (`#8B3A62`) palette
-- **Backend / Auth / Storage:** Supabase (`@supabase/ssr`, `@supabase/supabase-js`)
-  - **Project URL:** `https://byarghndcbqsrixgrrzn.supabase.co`
-- **AI Tutor:** OpenRouter (`google/gemini-flash-1.5` via `OPENROUTER_API_KEY`)
-- **Attention Monitoring:** `face-api.js` (webcam-based, optional/decoupled from mastery)
-- **Dependency Resolution:** `.npmrc` sets `legacy-peer-deps=true` (required for `eslint@9` alongside `eslint-config-next@14.2.24` on Vercel and local installs).
-- **Webpack Config (`next.config.js`):** Sets `encoding: false` in `config.resolve.fallback` for both client and server builds so `@tensorflow/tfjs-core` does not emit `Can't resolve 'encoding'`.
-- **Windows Build Note:** If `tsc --noEmit` or `npm run build` hits V8 heap limits locally, run with `--max-old-space-size=4096` (or `NODE_OPTIONS="--max-old-space-size=4096"`).
+- **Frontend / BFF:** Next.js `14.2.35` (App Router), React `18.3.1`, TypeScript `5.7.3`, Tailwind CSS `4.0.9`, Framer Motion `11.18.2`
+- **Authentication & RBAC:** NextAuth.js `4.24.11` (JWT strategy, Google/GitHub OAuth conditional on env keys, Credentials with Node built-in `scrypt` + `timingSafeEqual`), persisted in `aura.users`, `aura.identity_mappings`, `aura.role_assignments`, `aura.course_memberships`
+- **Adaptive Compute Service:** Standalone stateless FastAPI (`services/aura-engine/`, Python `.venv` via `uv`, **FastAPI-only — NO Next.js adaptive fallbacks**; returns controlled HTTP `503`/`502` on outage while preserving persisted state)
+- **Primary Database:** Supabase PostgreSQL (`https://byarghndcbqsrixgrrzn.supabase.co`), **isolated schema `aura`** (`43` tables, `4` views, RLS on all tables, `pgvector 0.8.2`; **24 pre-existing `public.*` tables untouched**)
+- **Secondary Knowledge Graph:** Neo4j AuraDB Free (HTTP Query API v2 via `lib/pkg/neo4j.ts`, synced from `aura.graph_outbox`; PG `aura.concept_prerequisites` remains source of truth)
+- **Code Execution:** Judge0 CE (optional via `JUDGE0_API_URL`; code submissions persist FIRST in `aura.code_submissions` and return `503` with `submission.id` when unavailable)
+- **AI Tutor:** OpenRouter (`OPENROUTER_API_KEY`; Phase 11 will finalize primary/secondary models + 3-level fallback per §13.1)
+- **Media:** `40` draft video segment slots seeded in `aura.learning_resources` (`provider='external'`, `external_ref=NULL`, `review_status='draft'`, ready for Google Drive preview URLs or YouTube IDs without schema/PKG rework)
+- **Dependency / Build Notes:** `.npmrc` sets `legacy-peer-deps=true`; on Windows run `tsc`/`next build` with `NODE_OPTIONS="--max-old-space-size=4096"`.
+- **UI Guardrails:** Emoji-free (clean SVG icons), two-tier typography (`Inter` + `JetBrains Mono`), `12px` minimum text floor.
 
 ---
 
-## 3. Repository Structure (Verified Current Layout)
+## 3. Repository Structure (Current `main` Track — Phases 1–10)
 
 ```text
-├── aite_module.py                     # Reference/demo simulation ONLY (not production code or evidence; `__main__` guarded)
-├── AITE_latest_research_and_design.md # AITE research/design reference notes (planning reference; not runtime code)
-├── middleware.ts                      # Next.js edge entry -> lib/supabase/middleware.ts
-├── next.config.js                     # Client + server webpack fallbacks (encoding, fs, node-fetch)
-├── .npmrc                             # legacy-peer-deps=true for Vercel npm install
+├── projectdetails (1).md              # Canonical Project AURA specification (read before adding scope)
+├── middleware.ts                      # Edge RBAC via NextAuth JWT (/login, /dashboard, /learn, /faculty*, /api/v1/*)
+├── next-auth.d.ts                     # NextAuth Session/User/JWT augmentation (id, roles, primaryRole, courseIds)
+├── .env.example                       # Complete env var checklist (no secrets committed)
+├── .npmrc                             # legacy-peer-deps=true
+│
+├── supabase/migrations/
+│   ├── 202612210001_aura_extensions_and_identity.sql      # pgcrypto, vector, aura schema, identity/roles/courses, non-recursive RLS helpers
+│   ├── 202612210002_aura_curriculum_and_assessment.sql    # chapters, concepts, prereqs, objectives, resources, 5-category assessments, test cases
+│   ├── 202612210003_aura_evidence_mastery_playlist_aite.sql # evidence, mastery, playlist, AITE LinUCB, revisions, notifications, outbox, audit
+│   ├── 202612210004_aura_rls_indexes_and_views.sql        # minimal grants, RLS on 43 tables, append-only revokes, 34 indexes, 4 faculty views
+│   ├── 202612210005_aura_seed_reference_and_dsa_chapters.sql # roles, dsa-101, 10 DSA chapters, 10 AITE tool arms, model versions
+│   ├── 202612240001_aura_dsa_curriculum_and_pkg_seed.sql  # 30 concepts, 38 acyclic edges (18 cross-chapter), 30 objectives, 40 draft videos, 109 outbox rows
+│   └── 202612240002_aura_dsa_assessment_seed.sql          # 7 assessments (5 exact categories), 16 questions, 21 mappings, 2 public + 3 private test cases
+│
+├── services/aura-engine/              # Standalone stateless FastAPI engine (34/34 pytest passing)
+│   ├── app/
+│   │   ├── main.py                    # /health, /ready, X-Correlation-ID, Bearer auth, all /internal/v1/* endpoints
+│   │   ├── config.py, models.py       # Settings & Bayesian mastery Pydantic schemas
+│   │   ├── mastery.py                 # Phase 7: interpretable Bayesian mastery (bayes-v1-proposed)
+│   │   ├── diagnostics_models.py, diagnostics.py # Phase 8: 3-way Diagnostic Engine + 5 approved safeguards
+│   │   ├── aite_models.py, aite.py    # Phase 9: 4-stage AITE + ridge-preserving discounted LinUCB (d=10, pure Python Gauss-Jordan)
+│   │   └── playlist_models.py, playlist.py # Phase 10: mastery-band routing, gap remediation, escalation, [1,3,5,7,14] revision intervals
+│   ├── tests/                         # test_mastery.py (9), test_diagnostics.py (9), test_aite.py (8), test_playlist.py (8)
+│   └── requirements.txt, pyproject.toml, README.md
 │
 ├── app/
-│   ├── page.tsx                       # Root role router (/faculty/analytics | /dashboard | /login)
-│   ├── layout.tsx, globals.css        # Root layout + Inter/JetBrains Mono + 12px floor
-│   ├── error.tsx, not-found.tsx       # App Router error & 404 boundaries
-│   ├── login/page.tsx                 # Student Portal login/signup/forgot (Student/Faculty selector, OAuth + Email, burgundy theme)
-│   ├── faculty/login/page.tsx         # Faculty Portal login/signup/forgot (same theme/selector, profiles.role-gated sign-in)
-│   ├── reset-password/page.tsx        # Recovery-link session check + new password form (updateUser) + invalid/expired states
-│   ├── faculty/analytics/page.tsx     # Faculty AURA Analytics + Live AiteExperimentPanel
+│   ├── page.tsx                       # Server-side role redirect (/faculty/analytics | /dashboard | /login)
+│   ├── login/page.tsx                 # Server wrapper -> components/auth/LoginForm.tsx
+│   ├── dashboard/page.tsx             # Student demo UI cockpit (baseline preserved)
+│   ├── learn/page.tsx                 # Student workspace (uses live KnowledgeGraph/PkgSolarGraph)
+│   ├── faculty/analytics/page.tsx     # Faculty UI (still demo lib/facultyData.ts until Phase 13)
 │   ├── faculty-dashboard/page.tsx     # Alias re-exporting /faculty/analytics
-│   ├── dashboard/page.tsx             # Clean Demo UI Student Dashboard + Delayed Retention Banner
-│   ├── learn/page.tsx                 # Core adaptive learning workspace + AITE closed loop
-│   ├── auth/callback/route.ts         # OAuth PKCE code exchange + proxy-safe redirect + role sync
-│   ├── viewer/[bucket]/[...path]/route.ts # Serves Supabase Storage HTML simulators/flashcards as text/html
 │   └── api/
-│       ├── explain/route.ts           # Auth-protected AxonBuddy explanation endpoint
-│       ├── knowledge/route.ts         # Auth-protected dynamic quiz/weakness endpoint
-│       ├── quiz/
-│       │   ├── questions/route.ts     # GET: sanitized quiz questions (no answer keys)
-│       │   └── check/route.ts         # POST: server-side per-answer grading
-│       └── aite/
-│           ├── recommend/route.ts     # POST: server-owned episode decision + prerequisite-aware trigger gate (no client round/exclusions)
-│           ├── outcome/route.ts       # POST: server-side grading + idempotent outcome RPC + item responses + updated knowledge state
-│           ├── resource-event/route.ts # POST: resource/hint telemetry RPC (never mastery)
-│           ├── knowledge/route.ts     # GET: learner knowledge states + trigger evaluation/remediation readiness
-│           ├── delayed/route.ts       # GET: Fetches due 3-day delayed retention checks for user
-│           └── analytics/route.ts     # GET: first-attempt post, pooled rounds, delayed retention, modality CIs & knowledge tracing
+│       ├── auth/{[...nextauth],register,me}/route.ts  # Persistent NextAuth + student-only signup + session profile
+│       ├── explain/route.ts, knowledge/route.ts       # Protected with requireAuth()
+│       └── v1/
+│           ├── courses/{, [courseId]}/route.ts        # GET accessible courses & chapter/concept hierarchy
+│           ├── concepts/{, [conceptId]}/route.ts      # GET concepts, objectives, prereqs, approved resources + Drive/YT embedUrl
+│           ├── pkg/{, sync}/route.ts                  # GET PKG snapshot; POST /sync (faculty/admin) outbox -> Neo4j
+│           ├── assessments/{, [assessmentId], [assessmentId]/attempts, attempts/[attemptId]/submit}/route.ts
+│           ├── submissions/{responses, hints, code}/route.ts
+│           ├── mastery/{, recompute}/route.ts         # GET own/course-scoped mastery; POST recompute via FastAPI
+│           ├── diagnostics/route.ts                   # POST 3-way evaluation via FastAPI
+│           ├── interventions/{, outcome}/route.ts     # POST AITE select & idempotent recoverable outcome update via FastAPI
+│           ├── playlist/route.ts                      # POST start_or_resume | advance (hardened A,C,D,E,G)
+│           └── revisions/route.ts                     # GET due/scheduled; POST complete (conditional claim, server-verified attempt score)
 │
 ├── components/
-│   ├── learning/
-│   │   ├── AttentionTracker.tsx       # Optional webcam focus monitor (decoupled from mastery)
-│   │   ├── AxonBuddy.tsx              # Hint-first AI explanation modal
-│   │   ├── CodePlayground.tsx         # Original 4-compiler OneCompiler embed (Python/Java/C/C++)
-│   │   ├── KnowledgeGraph.tsx         # Live prerequisite & progress node graph
-│   │   └── VisualTracer.tsx           # Beginner line-by-line DSA visualizer + Trace My Own Code
-│   └── faculty/
-│       ├── AiteExperimentPanel.tsx    # Live Control vs AITE table with 95% Wilson CIs
-│       ├── FacultyHeader.tsx          # Authenticated faculty header + Sign Out
-│       └── ...                        # AuraWorkflowBanner, KPIs, Donut/Bar/Journey/Insights panels
-│
-├── hooks/
-│   ├── useAuth.ts                     # Supabase Auth client state, email & OAuth helpers
-│   └── useMounted.ts                  # SSR hydration safety guard
+│   ├── auth/LoginForm.tsx             # Porcelain/Burgundy login & signup (student@srec.ac.in, show/hide pw, morph transition)
+│   ├── pkg/PkgSolarGraph.tsx          # Solar-system SVG PKG (no invented edges, confirmed gaps near center, prefers-reduced-motion)
+│   ├── KnowledgeGraph.tsx             # Wrapper mapping legacy video IDs onto live PkgSolarGraph
+│   ├── AttentionTracker.tsx           # LEGACY auto-start tracker (needs Phase 12 opt-in privacy fix!)
+│   ├── AxonBuddy.tsx, CodeLabWorkspace.tsx, CodePlayground.tsx, ScholarSettingsWorkspace.tsx
+│   └── faculty/*                      # Presentational faculty charts (FacultyHeader has live session name + Sign Out)
 │
 ├── lib/
-│   ├── aite/
-│   │   ├── types.ts                   # ExperimentGroup, AiteEpisode, BanditArmState, AiteDecision, AiteOutcomePayload, AiteItemResponse
-│   │   ├── content-catalog.ts         # TaggedLearningResource store (unlabeled items invisible to AITE)
-│   │   ├── engine.ts                  # assignExperimentGroup, selectArmEpsilonGreedy, runAiteDecision, Wilson CI, policy/catalog versions
-│   │   └── knowledge.ts               # Phase 1: BKT-lite constants/helpers, concept catalog, prerequisite graph & trigger evaluation
-│   ├── api/
-│   │   └── security.ts                # Same-origin/JSON mutation guards + best-effort route rate limits
-│   ├── courses/
-│   │   ├── types.ts                   # InterventionModality, QuizPhase, CourseVideo, PhasedConceptQuizSet
-│   │   ├── registry.ts                # Course registry (tree-graph-traversals, sorting-searching)
-│   │   ├── tree-graph-traversals.ts   # BFS, DFS, BST + Queue/Stack/Tree fundamentals (Supabase URLs)
-│   │   ├── sorting-searching.ts       # Insertion Sort, Max/Min Heap + Array/Heap fundamentals
-│   │   ├── phased-quizzes.ts          # Server-only: 3 disjoint sets (pre | post | delayed) per concept (9 items each)
-│   │   ├── quiz-server.ts             # Server-only quiz fetch, key stripping, and grading
-│   │   └── starter-code.ts            # Topic-matched starter code templates
-│   ├── tracer/
-│   │   ├── types.ts                   # VisualState (array/queue/stack/graph/tree), TraceStep, TraceError
-│   │   ├── dsa-tracers.ts             # Line-1-onward narrated DSA step generators (custom array input)
-│   │   └── custom-python-tracer.ts    # Beginner Python-subset tracer; stops at error line with hint
-│   ├── db/
-│   │   ├── schema.sql                 # Full LMS + AITE Phase 0/1 tables, read-only RLS, catalog arms, knowledge/prerequisite graph & SECURITY DEFINER RPCs
-│   │   ├── types.ts, progress.ts, quizzes.ts, labs.ts, profiles.ts
-│   ├── supabase/
-│   │   ├── client.ts, server.ts, middleware.ts, storage.ts, admin.ts  # admin.ts = server-only service-role client (AITE writes)
-│   ├── ai/openrouter.ts               # Socratic hint-first tutor prompts
-│   ├── content/quotes.ts              # Student dashboard quotes
-│   └── facultyData.ts                 # Baseline demo dataset for faculty charts
+│   ├── supabase.ts                    # Legacy anon client (kept for compatibility)
+│   ├── supabase/aura-admin.ts         # Server-only service_role client (db: { schema: 'aura' })
+│   ├── auth/{types,password,users,options,guards}.ts
+│   ├── pkg/{types,graph,cypher,neo4j,curriculum-server}.ts
+│   ├── assessment/{types,grading,judge0,server}.ts
+│   ├── mastery/{types,estimator,server}.ts            # FastAPI-only (no fallback)
+│   ├── diagnostics/{types,server}.ts                  # FastAPI-only (no fallback)
+│   ├── aite/{types,server}.ts                         # FastAPI-only (no fallback; audit-marker recovery)
+│   ├── playlist/{types,server}.ts                     # FastAPI-only (no fallback; partial-write & race hardened)
+│   └── courseData.ts, coursesRegistry.ts, treeGraphTraversals.ts, sortingSearching.ts, facultyData.ts, openrouter.ts, quotes.ts
 │
-├── docs/                              # AITE_PHASE0.md, AITE_PHASE1.md, DESIGN.md, OAUTH_SETUP.md, AURA_CHAT_EXPORT.md
-└── scripts/setup-models.js            # FaceAPI model downloader script
+├── scripts/test-phase10-resilience.mjs # Live uvicorn HTTP + partial-write/concurrency failure-injection runner (13/13 passed)
+└── docs/                              # AURA_IMPLEMENTATION_PLAN.md, AURA_SCHEMA_SPEC.md, NEO4J_PKG_SETUP.md
 ```
 
 ---
 
-## 4. Core Implemented Modules & Specifications
+## 4. Core Completed Modules & Locked Invariants (Phases 1–10)
 
-### 4.1 Authentication & Role Routing
-- **Supabase SSR Auth (`@supabase/ssr`)** with atomic `getAll()` / `setAll()` cookie handling in `lib/supabase/server.ts` and `lib/supabase/middleware.ts`.
-- **Proxy & Redirect Safety:** `app/auth/callback/route.ts` resolves `x-forwarded-host`, injects exchanged auth cookies directly onto the redirect `NextResponse`, and routes using the verified `profiles.role`.
-- **Role Security (server-controlled):** New profiles are ALWAYS created as `student`; user-editable `user_metadata.role` is never trusted. Middleware, `useAuth`, OAuth callback, faculty login, and `/api/aite/analytics` read role from `public.profiles.role`. A `BEFORE UPDATE` trigger blocks non-admin role changes. Faculty promotion is manual via SQL Editor: `UPDATE public.profiles SET role = 'faculty' WHERE email = '...'`.
-- **Faculty login:** Non-faculty accounts attempting to sign in through `/faculty/login` are signed out and shown a method-aware `Invalid email or user` alert naming Email, Google (Gmail), or GitHub login (including existing non-faculty sessions on that page and OAuth callback rejections). Self-registration creates a student account pending administrator promotion. OAuth provider buttons only render in Sign In mode and are hidden in Create Account / forgot-password modes on both login pages.
-- **Role Boundaries:** Students land on `/dashboard`; faculty land on `/faculty/analytics`. The student dashboard intentionally has **no** Faculty Dashboard button.
-
-### 4.2 Media & Interactive Tools CDN
-- Videos (`.mp4`), interactive simulators (`.html`), and flashcards (`.html`) are hosted in three public Supabase Storage buckets (`videos`, `simulators`, `flashcards`).
-- Because Supabase serves `.html` objects as `text/plain`, `app/viewer/[bucket]/[...path]/route.ts` proxies `simulators` and `flashcards` with `Content-Type: text/html; charset=utf-8`.
-
-### 4.3 Beginner Visual Tracer & Code Playground
-- **Code Playground (`components/learning/CodePlayground.tsx`):** Kept cleanly in the right panel of `/learn` with all 4 OneCompiler embeds (`Python`, `Java`, `C`, `C++`) and the `Run` trigger.
-- **Visual Tracer (`components/learning/VisualTracer.tsx`):** Mounted inside **Interactive Learning Tools** on `/learn` (and also invoked directly as an AITE intervention):
-  - **Guided DSA Visuals:** Walks from **Line 1** through static declarations, function definitions, loop headers, and state changes with plain-English explanations and synchronized SVG/array/queue/stack visuals (supporting custom number inputs for sorting/heap/array).
-  - **Trace My Own Code:** Runs `lib/tracer/custom-python-tracer.ts` on custom student Python code and halts on the exact failing line (`SyntaxError`, `IndentationError`, `NameError`, `IndexError`, `ZeroDivisionError`, `TypeError`, infinite loop guard) with a fix hint.
-
-### 4.4 Real AITE Engine — Phase 0 (Server-Owned Loop)
-Key invariants enforced across `lib/aite/`, `app/api/aite/`, `lib/db/schema.sql`, and `app/learn/page.tsx` (see `docs/AITE_PHASE0.md`):
-1. **Server-Owned Episodes (`aite_episodes`):**
-   - One active episode per `(user_id, concept_id)` via partial unique index.
-   - The server owns `experiment_group`, `rounds_used`, `failed_arms`, `assignment_probability`, `policy_version` (`aite-phase0-v1`), and `catalog_version` (`catalog-2026-12-17`). The browser no longer sends `round`, `excludedArms`, scores, or propensities.
-   - Escalated episodes are terminal; `aite_start_or_resume_episode` returns the escalated episode instead of silently restarting.
-2. **Server-Only Write RPCs & Read-Only RLS:**
-   - Browser roles (`anon`, `authenticated`) cannot execute AITE write RPCs and have no browser writes on AITE research tables; users/faculty can only `SELECT` permitted rows.
-   - Next.js routes verify the learner with the cookie-bound session, derive `p_user_id` only from `auth.getUser()` (never request JSON), and call `SECURITY DEFINER` RPCs with the server-only `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_SECRET_KEY` admin client (`lib/supabase/admin.ts`). Every write RPC rejects callers unless `auth.role() = 'service_role'`.
-   - Public write RPCs: `aite_create_or_get_quiz_attempt`, `aite_record_quiz_answer`, `aite_start_or_resume_episode`, `aite_log_decision`, `aite_log_outcome`, `aite_log_resource_event`, `aite_escalate_episode`. Legacy browser-callable overloads are dropped; internal bandit mutators are not executable by browser roles or `service_role`.
-   - `aite_quiz_attempts` and `quiz_item_responses` are service-role only (no browser `SELECT`) to protect question binding and answer indexes.
-3. **3 Disjoint Question Sets per Concept (`pre`, `post`, `delayed`):** Stored server-only in `lib/courses/phased-quizzes.ts`. Answer keys never reach the browser. `/api/quiz/questions` issues a server-bound attempt (`aite_create_or_get_quiz_attempt`) and `/api/quiz/check` records each answer once against it (`aite_record_quiz_answer`); `/api/aite/outcome` requires that attempt and grades only from stored attempt answers. Note: current sets have 3 items per phase, so 80% mastery requires 3/3 (expand to 5+ before confirmatory work).
-4. **Strict Resource Tagging & Server-Owned Catalog Arms:** `lib/aite/content-catalog.ts` resources carry `conceptId`, `modality`, and `difficulty`. `aite_catalog_arms` mirrors known concept arms server-side; the decision RPC derives eligible arms from it (or universal fallback) minus failed arms/video, never trusting a caller-supplied arm subset.
-5. **Activity Completion ≠ Mastery:** Resource/hint events are telemetry only. Mastery is derived strictly from the unseen score (`>= 0.80`) inside `aite_log_outcome`, ignoring any client mastery flag.
-6. **MetaPolicy (Sticky A/B) & ConceptPolicy (Pooled Bandit):**
-   - Sticky group assignment from `MD5(userId | conceptId)` is materialized on the episode and returned by the RPC.
-   - `eps = 0.20` exploration across eligible arms, `0.80` exploitation with uniform random tie-breaking across tied max-mean arms.
-   - Propensity is recomputed in SQL from eligible arms and current pooled posteriors: $p = \frac{\varepsilon}{|eligible|} + (1 - \varepsilon)\frac{\mathbf{1}[a \in topArms]}{|topArms|}$.
-   - `'video'` is excluded from AITE rounds; failed modalities are excluded only within the current episode; max 3 rounds then terminal faculty escalation.
-7. **Append-Only Event Log, Idempotency & Versions:**
-   - `aite_events` records decisions, outcomes, resource/hint events, and escalation with `episode_id`, policy/catalog versions, `assignment_probability`, `resource_id`, and `hint_level`.
-   - `submission_id` and `decision_event_id` unique indexes prevent double counting. Replaying a submission returns the originally stored score/mastery/round with `duplicate: true`. Decisions are unique per `(episode_id, round)`: repeated `recommend` calls return the originally stored decision (same event/arm/propensity/resource/reason).
-   - API routes fail loudly with HTTP 503 migration/config instructions when RPCs/schema/service credential are missing.
-8. **Corrected Observables & Delayed Retention:**
-   - `concept_bandit_state` separates Beta pseudo-counts (`alpha`/`beta`) from observed immediate (`trials`/`successes`) and delayed (`delayed_trials`/`delayed_successes`) counts.
-   - Mastering schedules `delayed_due_at = now + 3 days`; delayed outcomes are accepted only when due, then clear the due timestamp. Delayed failures do not silently start a new automated episode.
-   - Faculty analytics reports first-attempt (`round = 0`) post mastery separately from pooled rescue rounds and delayed retention, labeled as pilot/non-confirmatory data.
-9. **Item-Level Evidence & Resource Telemetry:** `quiz_item_responses` stores per-item selected/correct/correctness (service-role only, future knowledge tracing). `/api/aite/resource-event` logs `resource_started`, `resource_completed`, and `hint_requested` tied to the episode's latest decision arm. `aite_quiz_attempts` enforces one active attempt per `(user_id, concept_id, phase)` with TTL/creation rate limits.
-10. **Reference-Only Simulation:** `aite_module.py` carries a prominent reference-only header and `__main__` guard; it is not imported by production code and must never be cited as evidence for the production algorithm.
-11. **Mutation Request Hardening:** `lib/api/security.ts` enforces same-origin (`Sec-Fetch-Site`/`Origin`) checks, requires `application/json` on POST routes, and applies best-effort per-user/route in-process rate limits; authoritative limits live inside SQL RPCs.
-
-### 4.5 AITE Phase 1 — Knowledge Tracing & Prerequisite-Aware Trigger
-
-See `docs/AITE_PHASE1.md`. Key invariants:
-1. **Server-owned BKT-lite state (`concept_knowledge_state`):** One row per `(user_id, concept_id)`. Parameters `p_init=0.25`, `p_transit=0.15`, `p_slip=0.10`, `p_guess=0.20`; mastery threshold `0.80`; model version `bkt-lite-v1`. Updated only by `apply_aite_knowledge_update` (internal helper invoked by `aite_log_outcome`) from server-graded `quiz_item_responses`. Activity completion never touches it.
-2. **Prerequisite graph (`concept_prerequisites`):** `bfs -> fund_queue`, `dfs -> fund_stack`, `bst -> fund_tree`, `max_min_heap -> fund_tree`; threshold `0.60`; mirrored in `lib/aite/knowledge.ts`. Unassessed prerequisites are surfaced as `unassessed` and do not block AITE.
-3. **Prerequisite-aware trigger (`aite_evaluate_trigger`, policy `aite-trigger-v1`):** Server-only RPC. Assessed prerequisite deficit -> `shouldTrigger=false`, `recommendedAction='remediate_prerequisite'` with remediation concept/course; else `p_know >= 0.95` with `opportunities >= 3` -> `shouldTrigger=false`, `recommendedAction='no_trigger'`; else `shouldTrigger=true`, `recommendedAction='intervene'`.
-4. **Trigger gating in routes/UI:** `/api/aite/recommend` evaluates the trigger before creating/resuming an episode and returns a hold decision without episode/decision writes when not triggered; fresh triggered decisions append one `trigger_fired` telemetry event. `/api/aite/outcome` returns updated knowledge/trigger/remediation. `/api/aite/knowledge` serves learner-scoped knowledge states plus trigger evaluation. `/learn` renders a knowledge pulse card and a `trigger_hold` screen with remediation link or "no trigger" notice; `/dashboard` shows a knowledge overview; faculty analytics includes a `knowledgeTracing` block and panel.
-5. **Access control:** `concept_knowledge_state` allows own-row or faculty/admin reads; `concept_prerequisites` allows authenticated reads only; `anon`/`authenticated` have no writes; `apply_aite_knowledge_update` is not executable by browser roles or `service_role`; `aite_evaluate_trigger` is executable only by `service_role`.
+1. **Schema Isolation & Security (Phases 2–3):** All 43 AURA tables & 4 `security_invoker` views live in schema `aura` (exposed in Supabase Data API). `anon` has no schema usage; `authenticated` has read-only safe columns (`password_hash` and `correct_answer` excluded); append-only tables (`aite_decisions`, `aite_outcomes`, `aite_eligibility_logs`, `mastery_evidence`, `mastery_history`, `system_audit_logs`, `role_audit_log`) revoke `UPDATE`/`DELETE` even from `service_role`.
+2. **Auth & RBAC (Phase 4):** `user_id` is ALWAYS derived from verified NextAuth session (never client JSON). Self-registration always assigns `student`. OAuth linking requires `emailVerified`. `middleware.ts` blocks students from `/faculty*`.
+3. **Curriculum & PKG (Phase 5 + 8):** Exactly 10 §5.2 DSA chapters, 30 concepts, 38 acyclic prerequisite edges (18 cross-chapter), 30 learning objectives, 40 draft video slots (`provider='external'`), and 109 queued `aura.graph_outbox` events.
+4. **Assessments & Submissions (Phase 6):** Exactly 5 §11 categories (`objective`, `programming`, `application`, `diagnostic`, `adaptive`). Skipped != incorrect (`status='skipped'`, `is_correct=NULL`). Answer keys & private test cases stay server-only. Submissions persist BEFORE calling Judge0.
+5. **FastAPI-Only Compute (Phases 7–10):**
+   - **Mastery (`bayes-v1-proposed`):** Difficulty weights (`easy 0.5/1.0`, `medium 1.0/0.7`, `hard 1.5/0.4`), nudge vs reveal hint decay, forgetting curve, skipped no-op, long-time non-penalty, `>=0.85` eligible-only confirmation.
+   - **Diagnostics:** `target_mastery_threshold=0.70`, `prerequisite_mastery_threshold=0.60`, `min_prerequisite_probe_responses=2`, `min_failed_prerequisite_probes=2`, `require_independent_probes=true`, `reject_conflicting_evidence=true`, `allow_mastery_only_gap_confirmation=false`, `stale_mastery_days=14`, confidence `n/(n+6)`.
+   - **AITE (LinUCB):** `alpha=0.50`, `warmup_obs=20` **per eligible arm** (Tier 0 `<3`, Tier 1 `3–19`, Tier 2 `>=20`), `discount_gamma=0.99`, `tie_epsilon=0.005`, `cooldown_turns=2`, `max_consecutive_passive=2`, `fatigue_penalty=0.05 * recent_same_arm_count` (strictly **after** hard eligibility). Recoverable outcomes via `aite_outcomes` + `aite_linucb_updated` audit marker.
+   - **Playlist & Revision:** Mastery bands `<0.40`, `0.40–0.69`, `0.70–0.84`, `>=0.85` confirmation-only; Day `1, 3, 5, 7, 14` spaced revision; partial-write recovery via `metadata.idempotency_key` + `resume_state.last_idempotency_key`; owner/operation-scoped replay checks; conditional revision completion claim with rollback compensation.
 
 ---
 
-## 5. Pending Manual Setup & Constraints
+## 5. Pending Manual Setup, Next Phase & Guardrails
 
-- **Database Migration Required:** Apply `lib/db/schema.sql` (or the Phase 0 migrations) to create/upgrade `profiles`, `course_progress`, `module_progress`, `quiz_attempts`, `lab_submissions`, `analytics_daily`, and the AITE Phase 0 objects: `aite_episodes`, `aite_events` (expanded event/version/item/resource columns plus one decision per episode round), `aite_catalog_arms`, `concept_bandit_state` (separate observed immediate/delayed counts), `concept_mastery`, `quiz_item_responses`, `aite_quiz_attempts`, read-only RLS policies, and service-role-only RPCs (`aite_create_or_get_quiz_attempt`, `aite_record_quiz_answer`, `aite_start_or_resume_episode`, `aite_log_decision`, `aite_log_outcome`, `aite_log_resource_event`, `aite_escalate_episode`, internal `record_aite_bandit_outcome`/`record_aite_delayed_outcome`). Phase 1 adds `concept_knowledge_state` (own/faculty read RLS), `concept_prerequisites` (seeded graph, authenticated read), `aite_evaluate_trigger` (service-role-only), and internal `apply_aite_knowledge_update` called by `aite_log_outcome`. Phase 2 adds `aite_difficulty_intervention_rules` (6 seeded categories), `aite_quiz_item_metadata` (72 seeded items matching `phased-quizzes.ts`), `concept_difficulty_diagnosis` (own/faculty read RLS), append-only `aite_intervention_history` (own/faculty read RLS, service-role SELECT/INSERT only), internal `apply_aite_difficulty_diagnosis`, and service-role-only `aite_diagnose_difficulty`; `aite_log_decision` and `aite_log_outcome` are extended for rule filtering and diagnosis/history writes. When adding a new concept to the tagged catalog, also seed its arms in `aite_catalog_arms` (otherwise the universal fallback applies), its quiz sets in `lib/courses/phased-quizzes.ts`, its item metadata in `aite_quiz_item_metadata`, and any prerequisite edges in both `concept_prerequisites` and `CONCEPT_PREREQUISITE_GRAPH`. AITE API routes return 503 errors instead of silently succeeding if this migration has not been applied.
-- **Faculty Promotion:** After migration, promote faculty accounts only from SQL Editor: `UPDATE public.profiles SET role = 'faculty' WHERE email = '...';` New signups are always `student`.
-- **Environment Variables (`.env.local` / Vercel):** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `OPENROUTER_API_KEY`, plus server-only `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SECRET_KEY`). The service credential is required for AITE write/quiz-attempt routes, must never be prefixed with `NEXT_PUBLIC_`, and is not committed; production routes fail closed with 503 if it is missing.
-- **Supabase Auth URL Configuration:** In Supabase Dashboard → Authentication → URL Configuration, keep the hosted production site as **Site URL** and allowlist local development redirects such as `http://localhost:3000/**` (plus `http://127.0.0.1:3000/**` or the actual dev port if different). If a localhost `redirectTo` is not allowlisted, Supabase Auth ignores it and falls back to the hosted Site URL during Google/GitHub OAuth and password reset flows. The Google Cloud OAuth callback remains the Supabase callback URL (`https://byarghndcbqsrixgrrzn.supabase.co/auth/v1/callback`).
-- **Operational Constraints for Assistants:**
-  - Never push to Git or deploy to Vercel unless explicitly instructed by the user.
-  - Keep UI strictly emoji-free (use clean SVG icons), two-tier typography (`Inter` + `JetBrains Mono`), and minimum `12px` text size.
-  - Never overwrite rows in `aite_events` or treat activity completion as competency mastery.
+- **Next Phase (NOT STARTED — awaiting user approval):** **Phase 11 (Ten Interactive Tool Categories)** per `projectdetails (1).md` §12 (`simulator`, `flashcards`, `ai_tutor`, `game`, `tracer`, `solved_example`, `code_debug_complete` [`spot_errors` + `fill_missing_code`], `podcast`, `text_learning`, `feynman`). Must also fix resource selection (`findApprovedResourceOrAssessment` currently picks the first approved row) and confirm primary/secondary OpenRouter models (§13.1).
+- **Still Pending External Inputs / Manual Config:**
+  - `AURA_ENGINE_URL` & `AURA_ENGINE_SECRET` in `.env.local` (required at runtime when running `uvicorn app.main:app --port 8000` in `services/aura-engine`).
+  - Google Drive preview URLs (or YouTube IDs) for the 40 `draft` video slots in `aura.learning_resources`.
+  - Optional: `JUDGE0_API_URL` (+ RapidAPI keys if used), and running `POST /api/v1/pkg/sync` after creating Neo4j AuraDB constraints (`docs/NEO4J_PKG_SETUP.md`).
+  - Faculty promotion via SQL Editor into `aura.role_assignments` (`'faculty'`) + `aura.faculty_assignments` (`'dsa-101'`).
+  - Pre-pilot gap: true end-to-end **write-path** HTTP test (`Client -> next start -> uvicorn -> staging Supabase`) — intentionally skipped on live `aura` DB to avoid undeletable fake rows in append-only `aura.system_audit_logs`.
+- **Non-Negotiable Rules for Next AI Agent:**
+  1. Build **only** what `projectdetails (1).md` specifies; ask the user before adding unrequested features, fallbacks, or schema migrations.
+  2. Never push to Git or deploy to Vercel unless explicitly instructed (`main` has local commit `dc6ffbf` + uncommitted Phases 2–10 work!).
+  3. Keep UI emoji-free, `Inter` + `JetBrains Mono`, `12px` minimum text floor.
+  4. Never modify `public.*` tables or `origin/partail-build`, never expose secrets/answer keys/private test cases, and never pollute append-only `aura` research/audit tables.
+  5. Keep `PROJECT_ACTIVITY.md` updated (both Sections 1–5 if architecture changes AND Section 6 chronologically).
 
 ---
 
@@ -215,3 +167,15 @@ See `docs/AITE_PHASE1.md`. Key invariants:
 | **2026-12-20** | Audited `projectdetails (1).md` read-only against the codebase, identified stack/algorithm conflicts (Supabase Auth vs NextAuth, ε-greedy vs LinUCB, Next RPCs vs FastAPI, PG vs Neo4j, missing `framer-motion` in `package.json`, `AttentionTracker` privacy gap), and prepared a phased plan + proposed schema. | `projectdetails (1).md`, `PROJECT_ACTIVITY.md` |
 | **2026-12-20** | **Branch Preservation (`partail-build`):** Archived and pushed the complete existing build (Supabase Auth + AITE Phase 0/1/2 + `VisualTracer` + password reset + docs) to branch `partail-build` on `origin`, cleanly separating it from the `projectdetails (1).md` migration track on `main`. | `partail-build` branch, `PROJECT_ACTIVITY.md` |
 | **2026-12-20** | **Baseline Revert (`main` → `b249bc7`):** Reverted `main` working tree cleanly back to the pre-Supabase NextAuth/SynaptiQ snapshot (`b249bc7`) matching `projectdetails (1).md` §2.1, removing post-`b249bc7` renamed/duplicate folders while preserving `projectdetails (1).md`, `PROJECT_ACTIVITY.md`, `AGENTS.md`, `.agents/rules/project-activity.md`, and `.npmrc`. Authored detailed implementation plan in `docs/AURA_IMPLEMENTATION_PLAN.md`. | `main` tree (`b249bc7`), `docs/AURA_IMPLEMENTATION_PLAN.md`, `PROJECT_ACTIVITY.md` |
+| **2026-12-20** | **Phase 1 Baseline Verification (`b249bc7`):** `npm install` (exit 0; 19 npm audit vulnerabilities noted for later hardening), cleared stale `.next`, `npx tsc --noEmit` (exit 0), and `npm run build` (exit 0, 12/12 static pages generated; non-blocking warnings: CSS `@import` ordering and server-side `encoding` fallback in `@tensorflow/tfjs-core`). | `node_modules/`, `PROJECT_ACTIVITY.md` |
+| **2026-12-21** | **Phase 2 Applied & Verified Live (`aura` schema via `supabase_mcp`):** Executed all 5 versioned migrations against project `byarghndcbqsrixgrrzn` (`aura_0001_extensions_and_identity`, `aura_0002_curriculum_and_assessment`, `aura_0003_evidence_mastery_playlist_aite`, `aura_0004_rls_indexes_and_views`, `aura_0005_seed_reference_and_dsa_chapters`). Live SQL verification confirmed `public_table_count = 24` (untouched), `aura_table_count = 43`, `aura_view_count = 4`, zero tables missing RLS, `pgvector 0.8.2` installed, exact seed counts (`roles: 3`, `courses: 1`, `chapters: 10`, `aite_interventions: 10`, `mastery_model_versions: 1`, `aite_model_versions: 1`), `anon` denied schema usage, `authenticated` denied `password_hash`/`correct_answer`/writes, and `service_role` restricted to append-only on research/audit logs (`INSERT` allowed, `UPDATE`/`DELETE` denied). Local git remains unpushed. | `supabase/migrations/20261221000*.sql`, `PROJECT_ACTIVITY.md` |
+| **2026-12-21** | **Phase 4 Persistent NextAuth.js + RBAC (`aura.users`):** Per `projectdetails (1).md` §2.4, retained NextAuth.js 4 and replaced mock Credentials auth with persistent `aura.users` + Node built-in `scrypt` password hashing (`timingSafeEqual`, zero extra dependencies). Added server-only Supabase admin client (`lib/supabase/aura-admin.ts`, `db: { schema: 'aura' }`), auth types/augmentation (updated root `next-auth.d.ts`), user/OAuth/role persistence (`lib/auth/users.ts`, always assigns `student` on signup, enforces `emailVerified` before linking OAuth accounts, enrolls in `dsa-101`, logs `role_audit_log`/`system_audit_logs`), centralized `authOptions` (`lib/auth/options.ts`, 5-min DB role refresh, conditional Google/GitHub providers, safe relative redirects), server guards (`lib/auth/guards.ts`), `/api/auth/register` (same-origin + rate-limit + validation), `/api/auth/me`, protected `/api/explain` and `/api/knowledge` with `requireAuth()`, added edge RBAC `middleware.ts` (student blocked from `/faculty*`, unauthenticated redirected to `/login`, `/api/v1/*` guarded), built clean emoji-free Porcelain/Burgundy `LoginForm` (`student@srec.ac.in`, show/hide password toggle, Sign In/Create Account morph transition, role-based post-login routing), replaced root `/` bypass with server-side role redirect, added faculty header session name + Sign Out button, and updated `.env.example`. Verified `npx tsc --noEmit` (exit 0) and `npm run build` (exit 0, 14/14 routes, middleware 48.8 kB). Confirmed `aura` schema exposed (`status: 200`) and live student signup persisted in `aura.users`. Nothing pushed to Git or deployed. | `lib/supabase/aura-admin.ts`, `lib/auth/*`, `next-auth.d.ts`, `middleware.ts`, `app/api/auth/*`, `app/api/explain/route.ts`, `app/api/knowledge/route.ts`, `app/login/page.tsx`, `components/auth/LoginForm.tsx`, `app/page.tsx`, `components/faculty/FacultyHeader.tsx`, `.env.example`, `PROJECT_ACTIVITY.md` |
+| **2026-12-21** | **Plan Alignment (`docs/AURA_IMPLEMENTATION_PLAN.md`):** Re-aligned Phases 3, 7, 13, split Phases 15–17 individually, marked Phases 3–4 completed, and restored all 9 §22 open decisions so `AURA_IMPLEMENTATION_PLAN.md` matches `projectdetails (1).md` §20 & §22 exactly. | `docs/AURA_IMPLEMENTATION_PLAN.md`, `PROJECT_ACTIVITY.md` |
+| **2026-12-24** | **Phase 5 Curriculum Data Model & PKG Foundation (`aura_0006` + `/api/v1/*` + Solar PKG):** Applied migration `aura_0006_dsa_curriculum_and_pkg_seed` via `supabase_mcp` seeding **30 stable concepts** (3 per chapter across all 10 §5.2 chapters), **38 acyclic prerequisite edges** (`18` cross-chapter, incl. `bfs-traversal -> queue-operations` and `dfs-traversal -> stack-operations`, zero self-loops), **30 learning objectives**, **40 draft video slots** (`provider='external'`, `external_ref=NULL`, `review_status='draft'` ready for Google Drive preview URLs or YouTube IDs without schema/PKG rework), and **109 pending `aura.graph_outbox` events**. Built `lib/pkg/` (`types.ts`, `graph.ts` DAG cycle detector + upstream candidate BFS + Drive/YouTube URL normalizer, `cypher.ts` LPG constraints/MERGE builders, `neo4j.ts` AuraDB Query API v2 outbox reconciler with graceful PG fallback, `curriculum-server.ts`), 6 RBAC-protected routes (`/api/v1/courses`, `/api/v1/courses/[courseId]`, `/api/v1/concepts`, `/api/v1/concepts/[conceptId]`, `/api/v1/pkg`, `POST /api/v1/pkg/sync`), `components/pkg/PkgSolarGraph.tsx` (solar-system animated SVG, no invented edges, confirmed gaps near center, `prefers-reduced-motion`, emoji-free, 12px floor), wired `components/KnowledgeGraph.tsx`, added `NEO4J_*` placeholders to `.env.example`, and documented setup in `docs/NEO4J_PKG_SETUP.md`. Verified live SQL counts, Kahn DAG acyclicity (`30/30, hasCycle=false`), Drive/YouTube URL parsing, `npx tsc --noEmit` (exit 0), and `npm run build` (exit 0, 18/18 routes). Nothing pushed to Git or deployed. | `supabase/migrations/202612240001_aura_dsa_curriculum_and_pkg_seed.sql`, `lib/pkg/*`, `app/api/v1/*`, `components/pkg/PkgSolarGraph.tsx`, `components/KnowledgeGraph.tsx`, `docs/NEO4J_PKG_SETUP.md`, `.env.example`, `docs/AURA_IMPLEMENTATION_PLAN.md`, `PROJECT_ACTIVITY.md` |
+| **2026-12-24** | **Phase 6 Assessment Engine & Durable Submission Persistence (`aura_0007` + `/api/v1/assessments/*` + `/api/v1/submissions/*`):** Applied migration `aura_0007_dsa_assessment_seed` via `supabase_mcp` seeding **7 assessments** covering all **5 exact §11 categories** (`objective`, `programming`, `application`, `diagnostic`, `adaptive`), **16 concept-mapped questions** (MCQ, multi-select, true/false, code, scenario; incl. BFS/DFS prerequisite probes & selective `nudge`/`reveal` hints), **21 `question_concept_map` rows**, and **2 public + 3 private `programming_test_cases`**. Built `lib/assessment/` (`types.ts`, `grading.ts` with skipped ≠ incorrect invariant, selective confidence rule, answer-key stripping, `judge0.ts` zero-dependency CE HTTP runner with private-case protection & graceful `503` persistence-first fallback, `server.ts`), and 7 RBAC-protected routes (`/api/v1/assessments`, `[assessmentId]`, `[assessmentId]/attempts`, `attempts/[attemptId]/submit`, `/api/v1/submissions/responses`, `hints`, `code`). Added `JUDGE0_*` placeholders to `.env.example`. Verified live SQL counts, `correct_answer` privilege denied to `authenticated`, grading/skip-invariant unit checks, `npx tsc --noEmit` (exit 0), and `npm run build` (exit 0, 22/22 routes). Nothing pushed to Git or deployed. | `supabase/migrations/202612240002_aura_dsa_assessment_seed.sql`, `lib/assessment/*`, `app/api/v1/assessments/*`, `app/api/v1/submissions/*`, `.env.example`, `docs/AURA_IMPLEMENTATION_PLAN.md`, `PROJECT_ACTIVITY.md` |
+| **2026-12-25** | **Phase 7 Mastery Estimator & Stateless FastAPI Service (`services/aura-engine/`):** Scaffolded standalone stateless FastAPI engine (`app/main.py`, `app/mastery.py`, `app/models.py`, `app/config.py`, `requirements.txt`, `pyproject.toml`, `README.md`) with `X-Correlation-ID` middleware, `/health`, `/ready`, and Bearer-protected `POST /internal/v1/mastery/estimate`. Implemented interpretable Bayesian mastery (`bayes-v1-proposed`): difficulty weights (`easy 0.5/1.0`, `medium 1.0/0.7`, `hard 1.5/0.4`), nudge-vs-reveal hint decay (`W_h = exp(-lambda_h * H)`), forgetting decay (`P_t = P_inf + (P_0 - P_inf)e^(-lambda dt)`), skipped-question no-op invariant, long-time non-penalty + rapid-guess damping, selective confidence calibration flag (never moves mastery), and `>= 0.85` eligible-only confirmation gate. Added Next.js integration (`lib/mastery/{types,estimator,server}.ts`), `/api/v1/mastery` (course-scoped faculty RBAC check) and `/api/v1/mastery/recompute` (deduplicated `aura.mastery_evidence` + append-only `aura.mastery_history`), `.gitignore` Python entries, and `.env.example` (`AURA_ENGINE_URL`/`AURA_ENGINE_SECRET`). Verified `pytest` (`9/9 passed` in `services/aura-engine/.venv`), `npx tsc --noEmit` (exit 0), and `npm run build` (exit 0, 24/24 routes). Nothing pushed to Git or deployed. | `services/aura-engine/*`, `lib/mastery/*`, `app/api/v1/mastery/*`, `.gitignore`, `.env.example`, `docs/AURA_IMPLEMENTATION_PLAN.md`, `PROJECT_ACTIVITY.md` |
+| **2026-12-25** | **FastAPI-Only Mastery Policy:** Removed `estimateMasteryFallback` from `lib/mastery/estimator.ts` and `nextjs_fallback` from `lib/mastery/types.ts` per user instruction. `POST /api/v1/mastery/recompute` now routes strictly to `services/aura-engine` via `AURA_ENGINE_URL`/`AURA_ENGINE_SECRET` and fails loudly with `AuraEngineError` (`503`/`502`) when unavailable (persisted learner responses remain safe in PostgreSQL). | `lib/mastery/estimator.ts`, `lib/mastery/types.ts`, `app/api/v1/mastery/recompute/route.ts`, `.env.example`, `PROJECT_ACTIVITY.md` |
+| **2026-12-25** | **Phase 8 Diagnostic Engine Completed (`services/aura-engine/` + `/api/v1/diagnostics`):** Implemented `POST /internal/v1/diagnostics/evaluate` (FastAPI) with exact approved thresholds (`target_mastery_threshold=0.70`, `prerequisite_mastery_threshold=0.60`, `min_prerequisite_probe_responses=2`, `min_failed_prerequisite_probes=2`, `require_independent_probes=true`, `reject_conflicting_evidence=true`, `allow_mastery_only_gap_confirmation=false`, `stale_mastery_days=14`) and all 5 safeguards (independent-group dedup, stale-mastery fresh-probe requirement, independent per-prerequisite diagnosis, evidence-count confidence `n/(n+6)`, no forced diagnosis / skipped probes excluded). Wired FastAPI-only Next.js caller (`lib/diagnostics/{types,server}.ts`, zero fallback) and `POST /api/v1/diagnostics` (persists `aura.playlist_transitions` when `playlistId` is owned). Verified `pytest` (`18/18 passed`), `npx tsc --noEmit` (exit 0), and `npm run build` (exit 0, 25/25 routes). Nothing pushed to Git or deployed. | `services/aura-engine/app/diagnostics*.py`, `services/aura-engine/app/main.py`, `services/aura-engine/tests/test_diagnostics.py`, `lib/diagnostics/*`, `app/api/v1/diagnostics/route.ts`, `docs/AURA_IMPLEMENTATION_PLAN.md`, `PROJECT_ACTIVITY.md` |
+| **2026-12-25** | **Phase 9 AITE Completed (`services/aura-engine/` + `/api/v1/interventions{,/outcome}`):** Implemented 4-stage AITE pipeline + ridge-preserving discounted LinUCB (`A_new = I + gamma*(A_old-I) + x x^T`, `d=10`, pure Python Gauss-Jordan invert) using DB-versioned config from `aura.aite_model_versions` (`alpha=0.50`, `warmup_obs=20` per eligible arm, `discount_gamma=0.99`, `tie_epsilon=0.005`, `cooldown_turns=2`, `max_consecutive_passive=2`, `fatigue_penalty=0.05 * recent_same_arm_count`). Fatigue applies strictly AFTER hard eligibility/safety filtering. Warm-up enforces per-arm Tiers 0 (`<3`), 1 (`3–19`), and 2 (`>=20` on every eligible arm). FastAPI-only Next.js BFF (`lib/aite/{types,server}.ts`, zero fallback, `503`/`502` on engine outage) derives `user_id` strictly from session, persists `aura.aite_decisions` + `aura.aite_eligibility_logs` before returning, and makes outcome updates idempotent & recoverable with zero schema changes (`aura.aite_outcomes` written first, `aite_linucb_updated` audit marker in `aura.system_audit_logs` prevents double-updates and retries pending LinUCB updates safely). Verified `pytest` (`26/26 passed`), `npx tsc --noEmit` (exit 0), and `npm run build` (exit 0, 27/27 routes). No schema migrations, no fallback, nothing pushed to Git or deployed. | `services/aura-engine/app/aite*.py`, `services/aura-engine/app/main.py`, `services/aura-engine/tests/test_aite.py`, `lib/aite/*`, `app/api/v1/interventions/*`, `docs/AURA_IMPLEMENTATION_PLAN.md`, `PROJECT_ACTIVITY.md` |
+| **2026-12-25** | **Phase 10 Adaptive Learning Playlist & Spaced Revision Completed (`services/aura-engine/` + `/api/v1/{playlist,revisions}`):** Implemented FastAPI `POST /internal/v1/playlist/next` (`playlist_models.py`, `playlist.py`, `test_playlist.py`) covering mastery bands (`<0.40`, `0.40–0.69`, `0.70–0.84`, `>=0.85` eligible-only confirmation), confirmed-gap-only `prerequisite_remediation`, `inconclusive` diagnostic probing, `target_concept_difficulty` alternative intervention, max-rounds escalation, and `[1, 3, 5, 7, 14]`-day spaced revision intervals. Added FastAPI-only Next.js BFF (`lib/playlist/{types,server}.ts`, zero fallback) and `POST /api/v1/playlist` (`start_or_resume` | `advance`) + `GET/POST /api/v1/revisions` (idempotency via append-only `aura.system_audit_logs` `correlation_id`; revision scores derived strictly from submitted `aura.assessment_attempts`). Verified `pytest` (`34/34 passed`), rolled-back live PG transaction smoke test (`PHASE10_TX_SMOKE_PASSED_AND_ROLLED_BACK`), `npx tsc --noEmit` (exit 0), and `npm run build` (exit 0, 29/29 routes). Zero schema migrations; stopped before Phase 11 pending review. | `services/aura-engine/app/playlist*.py`, `services/aura-engine/app/main.py`, `services/aura-engine/tests/test_playlist.py`, `lib/playlist/*`, `app/api/v1/playlist/route.ts`, `app/api/v1/revisions/route.ts`, `docs/AURA_IMPLEMENTATION_PLAN.md`, `PROJECT_ACTIVITY.md` |
+| **2026-12-25** | **Phase 10 Hardening & Live HTTP Resilience Verification (A, C, D, E, F, G):** Hardened `lib/playlist/server.ts` and `app/api/v1/playlist/route.ts` with zero schema changes: (A) `503` payload adds `retryable: true, progressPreserved: true`; (C) partial-write recovery reuses tagged `playlist_activities` & checks existing `playlist_transitions` and `resume_state.last_idempotency_key` (fixed real off-by-one `rounds_used` bug caught by failure-injection test!); (D) concurrent `startOrResumePlaylist` detects duplicate active rows, returns canonical earliest playlist, and audits `playlist_duplicate_detected` (app-level mitigation only, not DB uniqueness); (E) idempotency replay queries now strictly scope by `actor_id`, `action`, `entity_type`, `entity_id`, and `correlation_id`; (F) `completeRevision` uses conditional `.neq('status','completed')` claim + rollback compensation on `revision_attempts` insert failure; (G) upstream response JSON/schema validation added. Added `scripts/test-phase10-resilience.mjs` verifying real compiled `lib/playlist/server.ts` against live `uvicorn` HTTP (`401` auth, `503` stopped port, `503` invalid schema, `503` malformed JSON, `503` 8s timeout, recovery, C1/C2, D, E, F1/F2 — all 13 checks passed). Stopped before Phase 11. | `lib/playlist/server.ts`, `app/api/v1/playlist/route.ts`, `scripts/test-phase10-resilience.mjs`, `PROJECT_ACTIVITY.md` |
