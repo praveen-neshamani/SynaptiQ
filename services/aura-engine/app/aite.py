@@ -125,6 +125,11 @@ def _check_arm_safety_and_eligibility(
     # Tool-specific §9.4 rules
     if aid == "simulator" and not ctx.has_visual_model:
         return "missing_visual_model"
+    if aid == "flashcards":
+        if not ctx.has_flashcards:
+            return "missing_flashcards_content"
+        if not ctx.has_seen_concept and ctx.mastery < 0.40:
+            return "not_first_time_synthesis"
     if aid == "ai_tutor" and not ctx.ai_tutor_available:
         return "ai_tutor_unavailable"
     if aid == "game":
@@ -134,21 +139,37 @@ def _check_arm_safety_and_eligibility(
             return "veto_high_frustration"
         if ctx.strict_exam_mode:
             return "veto_strict_exam_mode"
+    if aid == "tracer":
+        if not ctx.has_code_artifact:
+            return "missing_code_artifact"
+        if not ctx.has_safe_execution:
+            return "safe_execution_unavailable"
     if aid == "solved_example" and not ctx.has_worked_trace:
         return "missing_worked_trace"
-    if aid == "code_debug_complete" and not ctx.has_seen_concept:
-        return "veto_unseen_novice"
+    if aid == "code_debug_complete":
+        if not ctx.has_seen_concept:
+            return "veto_unseen_novice"
+        if not ctx.has_debug_code_artifact:
+            return "missing_code_artifact"
     if aid == "podcast":
         if not ctx.has_audio_asset:
             return "missing_audio_asset"
+        if not ctx.bandwidth_ok:
+            return "insufficient_bandwidth"
         if ctx.active_coding:
             return "veto_during_active_coding"
     if aid == "text_learning":
         if not ctx.has_text_asset:
             return "missing_text_asset"
+        if not ctx.has_text_questions:
+            return "missing_text_questions_4_to_5"
         if ctx.reading_fatigue:
             return "veto_reading_fatigue"
+        if ctx.repeated_bounce:
+            return "veto_repeated_bounce"
     if aid == "feynman":
+        if not ctx.nlp_ready:
+            return "nlp_not_ready"
         if not ctx.has_seen_concept:
             return "veto_unseen_concept"
         if ctx.low_confidence_dip:

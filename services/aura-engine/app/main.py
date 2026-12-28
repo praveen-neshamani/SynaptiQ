@@ -4,6 +4,7 @@ import hmac
 import uuid
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 
 from app.aite import select_intervention, update_linucb_state
 from app.aite_models import (
@@ -12,9 +13,12 @@ from app.aite_models import (
     AiteUpdateRequest,
     AiteUpdateResponse,
 )
+from app.assessment_gen import generate_draft_assessment
 from app.config import get_settings
 from app.diagnostics import evaluate_diagnostics
 from app.diagnostics_models import DiagnosticEvaluateRequest, DiagnosticEvaluateResponse
+from app.feynman import evaluate_feynman
+from app.llm import LlmOutputError, LlmUnavailableError
 from app.mastery import estimate_mastery
 from app.models import (
     HealthResponse,
@@ -24,6 +28,19 @@ from app.models import (
 )
 from app.playlist import compute_next_playlist_step
 from app.playlist_models import PlaylistNextRequest, PlaylistNextResponse
+from app.tools import evaluate_tool_eligibility, get_tool_catalog
+from app.tools_models import (
+    FeynmanEvaluateRequest,
+    FeynmanEvaluationResponse,
+    GenerateAssessmentRequest,
+    GeneratedAssessmentResponse,
+    ToolCatalogResponse,
+    ToolEligibilityRequest,
+    ToolEligibilityResponse,
+    TutorRequest,
+    TutorResponse,
+)
+from app.tutor import generate_tutor_reply, stream_tutor_events
 
 app = FastAPI(
     title="Project AURA Engine",
@@ -135,3 +152,94 @@ async def aite_update(payload: AiteUpdateRequest) -> AiteUpdateResponse:
 )
 async def playlist_next(payload: PlaylistNextRequest) -> PlaylistNextResponse:
     return compute_next_playlist_step(payload)
+
+
+@app.get(
+    "/internal/v1/tools/catalog",
+    response_model=ToolCatalogResponse,
+    dependencies=[Depends(verify_service_auth)],
+    tags=["tools"],
+)
+async def tools_catalog() -> ToolCatalogResponse:
+    return get_tool_catalog()
+
+
+@app.post(
+    "/internal/v1/tools/eligibility",
+    response_model=ToolEligibilityResponse,
+    dependencies=[Depends(verify_service_auth)],
+    tags=["tools"],
+)
+async def tools_eligibility(payload: ToolEligibilityRequest) -> ToolEligibilityResponse:
+    return evaluate_tool_eligibility(payload)
+
+
+@app.post(
+    "/internal/v1/tutor/chat",
+    response_model=TutorResponse,
+    dependencies=[Depends(verify_service_auth)],
+    tags=["tools"],
+)
+async def tutor_chat(payload: TutorRequest) -> TutorResponse:
+    try:
+        return await generate_tutor_reply(payload)
+    except (LlmUnavailableError, LlmOutputError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI tutor is temporarily unavailable.",
+        ) from exc
+
+
+@app.post(
+    "/internal/v1/tutor/stream",
+    dependencies=[Depends(verify_service_auth)],
+    tags=["tools"],
+)
+async def tutor_stream(payload: TutorRequest) -> StreamingResponse:
+    if not get_settings().openrouter_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI tutor is temporarily unavailable.",
+        )
+    return StreamingResponse(
+        stream_tutor_events(payload),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.post(
+    "/internal/v1/feynman/evaluate",
+    response_model=FeynmanEvaluationResponse,
+    dependencies=[Depends(verify_service_auth)],
+    tags=["tools"],
+)
+async def feynman_evaluate(payload: FeynmanEvaluateRequest) -> FeynmanEvaluationResponse:
+    try:
+        return await evaluate_feynman(payload)
+    except (LlmUnavailableError, LlmOutputError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI evaluation is temporarily unavailable.",
+        ) from exc
+
+
+@app.post(
+    "/internal/v1/assessments/generate",
+    response_model=GeneratedAssessmentResponse,
+    dependencies=[Depends(verify_service_auth)],
+    tags=["tools"],
+)
+async def assessments_generate(
+    payload: GenerateAssessmentRequest,
+) -> GeneratedAssessmentResponse:
+    try:
+        return await generate_draft_assessment(payload)
+    except (LlmUnavailableError, LlmOutputError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI assessment generation is temporarily unavailable.",
+        ) from exc

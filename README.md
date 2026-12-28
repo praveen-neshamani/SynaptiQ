@@ -70,8 +70,20 @@ Create a `.env.local` file in the project root:
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
 
-# OpenRouter (AI Tutor)
+# Supabase service role (server-only)
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+
+# OpenRouter (AI tools; model config lives in services/aura-engine)
 OPENROUTER_API_KEY=your-openrouter-api-key
+
+# Stateless FastAPI adaptive engine
+AURA_ENGINE_URL=http://localhost:8000
+AURA_ENGINE_SECRET=your-engine-shared-secret
+
+# Optional safe code execution
+JUDGE0_API_URL=
+JUDGE0_API_KEY=
+JUDGE0_API_HOST=
 
 # NextAuth
 NEXTAUTH_URL=http://localhost:3000

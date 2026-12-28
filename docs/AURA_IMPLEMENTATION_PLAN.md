@@ -113,6 +113,7 @@ Learners / Faculty / Admin
 - Spaced revision scheduler on **Day 1, 3, 5, 7, and 14**; failed reviews route back to practice/remediation; notifications focus on revisions and milestones.
 
 ### Phase 11 — Ten Interactive Tool Categories
+- **Status:** Implemented (`2026-12-28`) — FastAPI `tools/catalog`, `tools/eligibility`, `tutor/chat`, `tutor/stream`, `feynman/evaluate`, `assessments/generate` (`49/49 pytest`), Next.js BFF routes (`/api/v1/tools*`, `/api/v1/tutor`, `/api/v1/feynman`, `/api/v1/assessments/generate`, `/api/v1/faculty/questions*`), deterministic eligibility/vetoes/cooldown/passive cap/fallback, 3-level LLM fallback, prompt-injection guards, SSE streaming, and fixed `findApprovedResourceOrAssessment`. Pending §22 approvals: OpenRouter model choices and a pgvector embedding/match migration (grounding currently uses approved concept/objective/resource content without embeddings). No schema changes made.
 Specify contracts, eligibility rules, evidence capture, and error states for all **10 exact categories**:
 1. **Simulator** (concept visual/state model)
 2. **Flashcards** (atomic facts/complexity, not first-time deep synthesis)

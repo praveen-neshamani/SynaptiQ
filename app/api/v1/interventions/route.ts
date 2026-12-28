@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { isSameOriginRequest, requireAuth } from '@/lib/auth/guards'
 import { selectAndPersistIntervention } from '@/lib/aite/server'
+import { parseRuntimeSignals } from '@/lib/tools/server'
 import { AuraEngineError } from '@/lib/mastery/estimator'
 import { AuraConfigError } from '@/lib/supabase/aura-admin'
 
@@ -45,38 +46,7 @@ export async function POST(req: Request) {
       playlistId,
       sessionId,
       idempotencyKey,
-      runtimeSignals: {
-        audioCapability:
-          typeof rawSignals.audioCapability === 'boolean' ? rawSignals.audioCapability : undefined,
-        micCapability:
-          typeof rawSignals.micCapability === 'boolean' ? rawSignals.micCapability : undefined,
-        activeCoding:
-          typeof rawSignals.activeCoding === 'boolean' ? rawSignals.activeCoding : undefined,
-        highFrustration:
-          typeof rawSignals.highFrustration === 'boolean' ? rawSignals.highFrustration : undefined,
-        strictExamMode:
-          typeof rawSignals.strictExamMode === 'boolean' ? rawSignals.strictExamMode : undefined,
-        readingFatigue:
-          typeof rawSignals.readingFatigue === 'boolean' ? rawSignals.readingFatigue : undefined,
-        lowConfidenceDip:
-          typeof rawSignals.lowConfidenceDip === 'boolean' ? rawSignals.lowConfidenceDip : undefined,
-        calibrationGap:
-          typeof rawSignals.calibrationGap === 'number'
-            ? Math.max(-1, Math.min(1, rawSignals.calibrationGap))
-            : undefined,
-        errorStreak:
-          typeof rawSignals.errorStreak === 'number' && rawSignals.errorStreak >= 0
-            ? Math.floor(rawSignals.errorStreak)
-            : undefined,
-        hintRatio:
-          typeof rawSignals.hintRatio === 'number'
-            ? Math.max(0, Math.min(1, rawSignals.hintRatio))
-            : undefined,
-        normResponseTime:
-          typeof rawSignals.normResponseTime === 'number'
-            ? Math.max(0, Math.min(1, rawSignals.normResponseTime))
-            : undefined,
-      },
+      runtimeSignals: parseRuntimeSignals(rawSignals),
     })
 
     return NextResponse.json(decision, { status: decision.duplicate ? 200 : 201 })

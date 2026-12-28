@@ -80,15 +80,23 @@ class AiteContextInput(BaseModel):
     # Runtime safety signals for Stage 1 hard eligibility
     has_seen_concept: bool = True
     has_visual_model: bool = True
+    has_flashcards: bool = True
     has_quest_content: bool = True
     has_worked_trace: bool = True
+    has_code_artifact: bool = True
+    has_debug_code_artifact: bool = True
+    has_safe_execution: bool = True
     has_audio_asset: bool = False
     has_text_asset: bool = True
+    has_text_questions: bool = True
     ai_tutor_available: bool = True
+    nlp_ready: bool = True
+    bandwidth_ok: bool = True
     active_coding: bool = False
     high_frustration: bool = False
     strict_exam_mode: bool = False
     reading_fatigue: bool = False
+    repeated_bounce: bool = False
     low_confidence_dip: bool = False
     mandatory_retry_arm: ArmId | None = None
     # Recent arm history ordered most-recent FIRST

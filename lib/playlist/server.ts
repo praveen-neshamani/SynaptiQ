@@ -1,5 +1,6 @@
 import { getAuraAdmin } from '@/lib/supabase/aura-admin'
 import { AuraEngineError } from '@/lib/mastery/estimator'
+import { findApprovedResourceOrAssessment } from '@/lib/tools/server'
 import type {
   ActivityType,
   PlaylistStepResult,
@@ -123,57 +124,6 @@ async function scheduleRevisionIfNeeded(params: {
   })
 
   return created
-}
-
-async function findApprovedResourceOrAssessment(
-  conceptId: string,
-  activityType: ActivityType | null
-): Promise<{ resourceId: string | null; assessmentId: string | null }> {
-  if (!activityType) return { resourceId: null, assessmentId: null }
-  const db = getAuraAdmin()
-
-  if (activityType === 'assessment' || activityType === 'confirmation' || activityType === 'revision') {
-    const phase =
-      activityType === 'confirmation'
-        ? 'confirmation'
-        : activityType === 'revision'
-          ? 'revision'
-          : 'diagnostic'
-    const { data: qcm } = await db
-      .from('question_concept_map')
-      .select('question_id')
-      .eq('concept_id', conceptId)
-      .limit(10)
-    const qIds = (qcm ?? []).map((q: any) => q.question_id as string)
-    if (qIds.length > 0) {
-      const { data: aq } = await db
-        .from('assessment_questions')
-        .select('assessment_id')
-        .in('question_id', qIds)
-        .limit(5)
-      const aIds = (aq ?? []).map((a: any) => a.assessment_id as string)
-      if (aIds.length > 0) {
-        const { data: ass } = await db
-          .from('assessments')
-          .select('id, phase')
-          .in('id', aIds)
-          .eq('review_status', 'approved')
-        const preferred = (ass ?? []).find((a: any) => a.phase === phase) ?? (ass ?? [])[0]
-        return { resourceId: null, assessmentId: preferred?.id ?? null }
-      }
-    }
-    return { resourceId: null, assessmentId: null }
-  }
-
-  const { data: res } = await db
-    .from('learning_resources')
-    .select('id')
-    .eq('concept_id', conceptId)
-    .eq('review_status', 'approved')
-    .limit(1)
-    .maybeSingle()
-
-  return { resourceId: res?.id ?? null, assessmentId: null }
 }
 
 export async function startOrResumePlaylist(params: {
@@ -349,7 +299,8 @@ export async function startOrResumePlaylist(params: {
   if (step.next_activity_type) {
     const refs = await findApprovedResourceOrAssessment(
       step.next_concept_id,
-      step.next_activity_type
+      step.next_activity_type,
+      mastery ? Number(mastery.mastery_prob) : 0.2
     )
     const { data: createdAct, error: aErr } = await db
       .from('playlist_activities')
@@ -502,7 +453,8 @@ export async function advancePlaylist(params: {
   if (!nextAct && step.next_activity_type) {
     const refs = await findApprovedResourceOrAssessment(
       step.next_concept_id,
-      step.next_activity_type
+      step.next_activity_type,
+      mastery ? Number(mastery.mastery_prob) : 0.2
     )
     const { data: createdAct, error: aErr } = await db
       .from('playlist_activities')

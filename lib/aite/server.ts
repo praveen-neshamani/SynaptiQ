@@ -1,5 +1,12 @@
 import { getAuraAdmin } from '@/lib/supabase/aura-admin'
 import { AuraEngineError } from '@/lib/mastery/estimator'
+import { loadActiveAiteConfig } from '@/lib/aite/config'
+import {
+  deriveToolResourceFlags,
+  loadApprovedResources,
+  selectApprovedResourceForTool,
+} from '@/lib/tools/server'
+import type { RuntimeSignals } from '@/lib/tools/types'
 import type { AiteOutcomeResult, AiteSelectResult, ArmId, OutcomeType } from '@/lib/aite/types'
 
 function getEngineConnection() {
@@ -48,63 +55,13 @@ async function callEngine<T>(path: string, body: unknown): Promise<T> {
   }
 }
 
-async function loadActiveAiteConfig() {
-  const db = getAuraAdmin()
-  const { data, error } = await db
-    .from('aite_model_versions')
-    .select(
-      'version, alpha, warmup_obs, discount_gamma, cooldown_turns, max_consecutive_passive, tie_epsilon, parameters'
-    )
-    .eq('is_active', true)
-    .limit(1)
-    .maybeSingle()
-
-  if (error) throw error
-  if (!data) {
-    throw new AuraEngineError('No active AITE model version found in aura.aite_model_versions.', 503)
-  }
-
-  const p = (data.parameters ?? {}) as Record<string, unknown>
-  return {
-    model_version: data.version as string,
-    alpha: Number(data.alpha),
-    warmup_obs: Number(data.warmup_obs),
-    tier0_max_obs_exclusive: Number(p.tier0_max_obs_exclusive ?? 3),
-    discount_gamma: Number(data.discount_gamma),
-    cooldown_turns: Number(data.cooldown_turns),
-    max_consecutive_passive: Number(data.max_consecutive_passive),
-    tie_epsilon: Number(data.tie_epsilon),
-    fatigue_penalty_weight: Number(p.fatigue_penalty_weight ?? 0.05),
-    eps_greedy_tier1: Number(p.eps_greedy_tier1 ?? 0.2),
-    passive_arms: Array.isArray(p.passive_arms)
-      ? (p.passive_arms as string[])
-      : ['podcast', 'text_learning', 'solved_example'],
-    fallback_arms: Array.isArray(p.fallback_arms)
-      ? (p.fallback_arms as string[])
-      : ['ai_tutor', 'text_learning'],
-  }
-}
-
 export async function selectAndPersistIntervention(params: {
   userId: string
   conceptId: string
   playlistId?: string | null
   sessionId?: string | null
   idempotencyKey?: string | null
-  runtimeSignals?: {
-    audioCapability?: boolean
-    micCapability?: boolean
-    activeCoding?: boolean
-    highFrustration?: boolean
-    strictExamMode?: boolean
-    readingFatigue?: boolean
-    lowConfidenceDip?: boolean
-    calibrationGap?: number
-    errorStreak?: number
-    hintRatio?: number
-    normResponseTime?: number
-    mandatoryRetryArm?: ArmId | null
-  }
+  runtimeSignals?: RuntimeSignals
 }): Promise<AiteSelectResult> {
   const db = getAuraAdmin()
 
@@ -140,7 +97,7 @@ export async function selectAndPersistIntervention(params: {
 
   const config = await loadActiveAiteConfig()
 
-  const [conceptRes, masteryRes, armsRes, statesRes, recentRes, resourcesRes] =
+  const [conceptRes, masteryRes, armsRes, statesRes, recentRes, resources] =
     await Promise.all([
       db
         .from('concepts')
@@ -149,7 +106,7 @@ export async function selectAndPersistIntervention(params: {
         .maybeSingle(),
       db
         .from('learner_concept_mastery')
-        .select('mastery_prob, evidence_count')
+        .select('mastery_prob, evidence_count, status')
         .eq('user_id', params.userId)
         .eq('concept_id', params.conceptId)
         .maybeSingle(),
@@ -169,11 +126,7 @@ export async function selectAndPersistIntervention(params: {
         .eq('concept_id', params.conceptId)
         .order('created_at', { ascending: false })
         .limit(8),
-      db
-        .from('learning_resources')
-        .select('id, tool_category')
-        .eq('concept_id', params.conceptId)
-        .eq('review_status', 'approved'),
+      loadApprovedResources(params.conceptId),
     ])
 
   if (conceptRes.error) throw conceptRes.error
@@ -184,19 +137,17 @@ export async function selectAndPersistIntervention(params: {
   if (armsRes.error) throw armsRes.error
   if (statesRes.error) throw statesRes.error
   if (recentRes.error) throw recentRes.error
-  if (resourcesRes.error) throw resourcesRes.error
-
-  const approvedByTool = new Map<string, string>()
-  for (const r of resourcesRes.data ?? []) {
-    if (!approvedByTool.has(r.tool_category)) {
-      approvedByTool.set(r.tool_category, r.id)
-    }
-  }
 
   const recentArms = (recentRes.data ?? []).map((r: any) => r.chosen_arm as ArmId)
   const masteryProb = masteryRes.data ? Number(masteryRes.data.mastery_prob) : 0.2
   const evidenceCount = masteryRes.data ? Number(masteryRes.data.evidence_count) : 0
+  const masteryStatus = masteryRes.data?.status ?? 'unseen'
+  const flags = deriveToolResourceFlags(resources)
+  const hasSeenConcept =
+    evidenceCount > 0 || recentArms.length > 0 || masteryStatus !== 'unseen'
   const sig = params.runtimeSignals ?? {}
+  const aiConfigured = Boolean(process.env.OPENROUTER_API_KEY?.trim())
+  const judge0Configured = Boolean(process.env.JUDGE0_API_URL?.trim())
 
   const enginePayload = {
     user_id: params.userId,
@@ -213,17 +164,25 @@ export async function selectAndPersistIntervention(params: {
       session_turns: recentArms.length + 1,
       audio_capability: sig.audioCapability ?? true,
       mic_capability: sig.micCapability ?? false,
-      has_seen_concept: evidenceCount > 0 || recentArms.length > 0,
-      has_visual_model: true,
-      has_quest_content: true,
-      has_worked_trace: true,
-      has_audio_asset: approvedByTool.has('podcast'),
-      has_text_asset: true,
-      ai_tutor_available: Boolean(process.env.OPENROUTER_API_KEY),
+      has_seen_concept: hasSeenConcept,
+      has_visual_model: flags.has_visual_model,
+      has_flashcards: flags.has_flashcards,
+      has_quest_content: flags.has_quest_content,
+      has_worked_trace: flags.has_worked_trace,
+      has_code_artifact: flags.has_code_artifact,
+      has_debug_code_artifact: flags.has_debug_code_artifact,
+      has_safe_execution: judge0Configured,
+      has_audio_asset: flags.has_audio_asset,
+      has_text_asset: flags.has_text_asset,
+      has_text_questions: flags.has_text_questions,
+      ai_tutor_available: aiConfigured,
+      nlp_ready: aiConfigured,
+      bandwidth_ok: sig.bandwidthOk ?? true,
       active_coding: Boolean(sig.activeCoding),
       high_frustration: Boolean(sig.highFrustration),
       strict_exam_mode: Boolean(sig.strictExamMode),
       reading_fatigue: Boolean(sig.readingFatigue),
+      repeated_bounce: Boolean(sig.repeatedBounce),
       low_confidence_dip: Boolean(sig.lowConfidenceDip),
       mandatory_retry_arm: sig.mandatoryRetryArm ?? null,
       recent_arms: recentArms,
@@ -249,6 +208,7 @@ export async function selectAndPersistIntervention(params: {
 
   // Strictly FastAPI — no fallback
   const decision = await callEngine<any>('/internal/v1/aite/select', enginePayload)
+  const chosenResourceId = selectApprovedResourceForTool(resources, decision.chosen_arm)
 
   // Persist append-only decision BEFORE returning it to the client
   const { data: inserted, error: insErr } = await db
@@ -267,7 +227,7 @@ export async function selectAndPersistIntervention(params: {
       },
       eligible_arms: decision.eligible_arms,
       chosen_arm: decision.chosen_arm,
-      resource_id: approvedByTool.get(decision.chosen_arm) ?? null,
+      resource_id: chosenResourceId,
       propensity: decision.propensity,
       ucb_scores: {
         scores: decision.ucb_scores,
@@ -304,7 +264,7 @@ export async function selectAndPersistIntervention(params: {
     chosenArm: decision.chosen_arm,
     eligibleArms: decision.eligible_arms,
     propensity: Number(decision.propensity),
-    resourceId: approvedByTool.get(decision.chosen_arm) ?? null,
+    resourceId: chosenResourceId,
     contextFeatures: decision.context_features,
     ucbScores: decision.ucb_scores,
     fatiguePenalties: decision.fatigue_penalties,
