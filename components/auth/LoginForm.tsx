@@ -15,7 +15,7 @@ interface LoginFormProps {
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   CredentialsSignin: 'Invalid email or password.',
   AuthenticationServiceUnavailable:
-    'Authentication service is not fully configured yet. Check SUPABASE_SERVICE_ROLE_KEY and NEXTAUTH_SECRET.',
+    'Authentication service is temporarily unavailable. Please try again later.',
   AccessDenied: 'Sign-in was denied. Please use a verified account or contact your administrator.',
   OAuthAccountNotLinked:
     'This email is already registered using a different sign-in method.',

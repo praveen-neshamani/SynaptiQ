@@ -134,10 +134,12 @@ Specify contracts, eligibility rules, evidence capture, and error states for all
 - Fix **`AttentionTracker.tsx`**: **OFF by default**, explicit opt-in consent, browser-only `face-api.js`, pause/stop controls, auto-stop on session end, local `public/models/`, strictly decoupled from mastery.
 
 ### Phase 13 — Faculty Analytics Integration & UI Refresh
+- **Status:** Implemented & verified locally (`2026-12-28`, uncommitted) — live course-scoped `GET /api/v1/faculty/analytics`, refreshed `app/faculty/analytics/page.tsx` + `FacultyHeader.tsx` (zero `lib/facultyData.ts` mocks; real filters, loading/error/empty states).
 - Replace hardcoded `lib/facultyData.ts` mocks with live `/api/v1/faculty/analytics` SQL views scoped strictly to assigned courses.
 - Show concept mastery distribution, knowledge gaps, progression timelines, assessment performance, intervention history/effectiveness, filters (course/chapter/concept/learner), and loading/error/empty states.
 
 ### Phase 14 — Security, Privacy, Reliability & Automated Testing
+- **Status:** Completed & verified (`2026-12-28`, pushed to `origin/main`) — `56/56 pytest` (incl. `test_security_reliability.py`), `11/11` `scripts/test-phase14-security.mjs`, `11/11` live Supabase RLS/grant audit, `LoginForm.tsx` client secret-name leak fixed, `guards.ts` proxy-host hardened, `npx tsc --noEmit`, `npm run build` (`35/35`).
 - Unit tests (Mastery Bayes/decay/hint math, Diagnostic classification, AITE eligibility/cooldown/passive-cap/LinUCB).
 - Integration tests (Next.js ↔ FastAPI ↔ PG ↔ Neo4j outbox ↔ Judge0 ↔ OpenRouter fallback).
 - RBAC/RLS security test suite (verify 100% rejection of unauthorized reads/writes).

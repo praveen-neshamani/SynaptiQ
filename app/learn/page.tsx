@@ -74,6 +74,9 @@ function LearnContent() {
   const [liveLoading, setLiveLoading] = useState(false)
   const [liveError, setLiveError] = useState<string | null>(null)
   const [liveMastery, setLiveMastery] = useState<MasteryRecord | null>(null)
+  const [placeholderPlaying, setPlaceholderPlaying] = useState(false)
+  const [placeholderWatched, setPlaceholderWatched] = useState(false)
+  const [placeholderProgress, setPlaceholderProgress] = useState(0)
 
   // ── Legacy static course mode state ───────────────────────
   const [playlist, setPlaylist] = useState<CourseVideo[]>(() =>
@@ -139,9 +142,27 @@ function LearnContent() {
 
   useEffect(() => {
     if (isLiveMode && liveConceptId) {
+      setPlaceholderPlaying(false)
+      setPlaceholderWatched(false)
+      setPlaceholderProgress(0)
       void loadLiveConcept(liveConceptId)
     }
   }, [isLiveMode, liveConceptId, loadLiveConcept])
+
+  useEffect(() => {
+    if (!placeholderPlaying) return
+    const timer = setInterval(() => {
+      setPlaceholderProgress((prev) => {
+        if (prev >= 100) {
+          setPlaceholderPlaying(false)
+          setPlaceholderWatched(true)
+          return 100
+        }
+        return prev + 10
+      })
+    }, 350)
+    return () => clearInterval(timer)
+  }, [placeholderPlaying])
 
   const currentVideo = playlist[currentIndex]
   const isLastVideo = currentIndex >= playlist.length - 1
@@ -497,8 +518,74 @@ function LearnContent() {
                           ))}
                         </div>
                       ) : (
-                        <div className="p-4 rounded-lg bg-[#F5F5F0] border border-dashed border-slate-300 text-xs text-slate-700 leading-relaxed">
-                          No approved video link is published for this concept yet. Video segments remain in draft until Google Drive preview links are added and approved. You can still use assessments, AI Tutor, Code Lab, and the Knowledge Graph.
+                        <div className="rounded-xl overflow-hidden border-2 border-dashed border-[#8B3A62]/45 bg-[#121526] text-white">
+                          <div className="px-4 py-2 bg-amber-500/20 border-b border-amber-400/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-mono font-bold text-amber-200 uppercase tracking-wider">
+                              Test Placeholder Video — Not Final Course Media
+                            </span>
+                            <span className="font-mono text-amber-100">
+                              Draft slot awaiting upload
+                            </span>
+                          </div>
+                          <div className="p-6 flex flex-col items-center justify-center text-center space-y-3 min-h-[200px]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (placeholderProgress >= 100) {
+                                  setPlaceholderProgress(0)
+                                  setPlaceholderWatched(false)
+                                }
+                                setPlaceholderPlaying((p) => !p)
+                              }}
+                              aria-label={placeholderPlaying ? 'Pause placeholder preview' : 'Play placeholder preview'}
+                              className="w-14 h-14 rounded-full bg-[#8B3A62] hover:bg-[#A0466E] border border-white/30 flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                              {placeholderPlaying ? (
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                                  <rect x="6" y="4" width="4" height="16" />
+                                  <rect x="14" y="4" width="4" height="16" />
+                                </svg>
+                              ) : (
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                                  <polygon points="6,4 20,12 6,20" />
+                                </svg>
+                              )}
+                            </button>
+                            <div className="space-y-1 max-w-md">
+                              <div className="text-sm font-bold text-white">
+                                {liveData.concept.title}
+                              </div>
+                              <p className="text-xs text-slate-300">
+                                {placeholderWatched
+                                  ? 'Placeholder preview finished (does not record mastery or real video completion).'
+                                  : 'Simulated preview for end-to-end UI testing until real Google Drive links are approved.'}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="px-4 py-3 bg-[#181C32] border-t border-white/10 space-y-2">
+                            <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                              <div
+                                className="h-full bg-[#E6A4C4] transition-all duration-300"
+                                style={{ width: `${placeholderProgress}%` }}
+                              />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="font-mono text-slate-300">
+                                Preview {placeholderProgress}%
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPlaceholderPlaying(false)
+                                  setPlaceholderProgress(100)
+                                  setPlaceholderWatched(true)
+                                }}
+                                className="px-3 py-1 rounded-md bg-white/15 hover:bg-white/25 text-white font-semibold cursor-pointer"
+                              >
+                                Mark Placeholder Watched (Test)
+                              </button>
+                            </div>
+                          </div>
                         </div>
                       )}
                     </section>
