@@ -1,896 +1,800 @@
 'use client'
 
-import { useState, useRef, useEffect, Suspense } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
+import Link from 'next/link'
 import AttentionTracker from '@/components/AttentionTracker'
 import KnowledgeGraph from '@/components/KnowledgeGraph'
+import PkgSolarGraph from '@/components/pkg/PkgSolarGraph'
 import CodePlayground from '@/components/CodePlayground'
 import AxonBuddy from '@/components/AxonBuddy'
+import InteractiveToolsPanel from '@/components/learning/InteractiveToolsPanel'
+import TutorPanel from '@/components/learning/TutorPanel'
+import ConceptAssessmentCard from '@/components/learning/ConceptAssessmentCard'
 import { getCourse } from '@/lib/coursesRegistry'
 import { CourseVideo, QuizQuestion } from '@/lib/courseData'
-
-// ─────────────────────────────────────────────────────────────
-// app/learn/page.tsx
-//
-// Layout:
-//   Left  60% → webcam strip + video player + quiz screens
-//   Right 40% → KnowledgeGraph (always visible)
-//
-// All existing logic preserved:
-//   - AI quiz generation with fallback
-//   - Weakness detection → fundamentals insertion
-//   - Attention tracking (distraction + sleep)
-//   - Difficulty adaptation
-// ─────────────────────────────────────────────────────────────
+import type {
+  CurriculumConcept,
+  LearningObjective,
+  LearningResource,
+} from '@/lib/pkg/types'
 
 type Screen = 'video' | 'quiz_intro' | 'quiz' | 'kudos' | 'needs_basics'
 
+interface LiveConceptPayload {
+  concept: CurriculumConcept | null
+  objectives: LearningObjective[]
+  resources: LearningResource[]
+  directPrerequisites: Array<{
+    prerequisiteConceptId: string
+    title: string
+    weight: number
+    rationale: string | null
+  }>
+}
+
+interface MasteryRecord {
+  concept_id: string
+  mastery_prob: number
+  status: string
+  evidence_count: number
+}
+
+const LEGACY_TO_CONCEPT_ID: Record<string, string> = {
+  bfs: 'bfs-traversal',
+  dfs: 'dfs-traversal',
+  fund_queue: 'queue-operations',
+  fund_stack: 'stack-operations',
+  insertion_sort: 'basic-sorting',
+  fund_array: 'arr-memory-indexing',
+}
+
 function LearnContent() {
   const searchParams = useSearchParams()
-  const courseId = searchParams.get('course') || 'tree-graph-traversals'
-  const course = getCourse(courseId)
+  const courseParam = searchParams.get('course') || ''
+  const conceptParam = searchParams.get('concept') || ''
 
-  if (!course) {
-    return (
-      <div style={{ padding: 40, textAlign: 'center', color: '#ef4444' }}>
-        <h1>Course not found</h1>
-        <p>The course "{courseId}" does not exist.</p>
-      </div>
-    )
-  }
+  const legacyCourse = useMemo(
+    () => (courseParam && courseParam !== 'dsa-101' ? getCourse(courseParam) : undefined),
+    [courseParam]
+  )
+  const isLiveMode = Boolean(conceptParam) || courseParam === 'dsa-101' || (!legacyCourse && !courseParam)
+  const activeCourseId = isLiveMode ? courseParam || 'dsa-101' : courseParam
 
-  const [playlist, setPlaylist] = useState<CourseVideo[]>([...course.mainVideos])
+  // ── Shared workspace state ────────────────────────────────
+  const [rightTab, setRightTab] = useState<'graph' | 'code'>('graph')
+  const [warning, setWarning] = useState('')
+  const [tutorOpen, setTutorOpen] = useState(false)
+  const [tutorMode, setTutorMode] = useState<'chat' | 'hint'>('chat')
+  const [sessionActive, setSessionActive] = useState(true)
+
+  // ── Live AURA mode state ──────────────────────────────────
+  const [liveConceptId, setLiveConceptId] = useState<string>(conceptParam || 'arr-memory-indexing')
+  const [liveData, setLiveData] = useState<LiveConceptPayload | null>(null)
+  const [liveLoading, setLiveLoading] = useState(false)
+  const [liveError, setLiveError] = useState<string | null>(null)
+  const [liveMastery, setLiveMastery] = useState<MasteryRecord | null>(null)
+
+  // ── Legacy static course mode state ───────────────────────
+  const [playlist, setPlaylist] = useState<CourseVideo[]>(() =>
+    legacyCourse ? [...legacyCourse.mainVideos] : []
+  )
   const [currentIndex, setCurrentIndex] = useState(0)
-
-  // ── AxonBuddy State ───────────────────────────────────────
+  const [screen, setScreen] = useState<Screen>('video')
   const [showAxonBuddy, setShowAxonBuddy] = useState(false)
   const [axonBuddyData, setAxonBuddyData] = useState<{
     correctAnswer: string
     explanation: string
   } | null>(null)
-
-  // ── Screen ────────────────────────────────────────────────
-  const [screen, setScreen] = useState<Screen>('video')
-
-  // ── Quiz ──────────────────────────────────────────────────
-  const [quizQuestions, setQuizQuestions]   = useState<QuizQuestion[]>([])
-  const [quizLoading, setQuizLoading]       = useState(false)
-  const [currentQIndex, setCurrentQIndex]   = useState(0)
+  const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>([])
+  const [quizLoading, setQuizLoading] = useState(false)
+  const [currentQIndex, setCurrentQIndex] = useState(0)
   const [selectedOption, setSelectedOption] = useState<number | null>(null)
-  const [answered, setAnswered]             = useState(false)
-  const [correctCount, setCorrectCount]     = useState(0)
-  const [difficulty, setDifficulty]         = useState<'easy' | 'medium' | 'hard'>('medium')
-  const [explanation, setExplanation]       = useState<string>('')
-  const [loadingExplanation, setLoadingExplanation] = useState(false)
-  const [streak, setStreak]                 = useState(0)
-
-  // ── Graph state ───────────────────────────────────────────
-  // newlyInsertedId triggers the flash animation in KnowledgeGraph
+  const [answered, setAnswered] = useState(false)
+  const [correctCount, setCorrectCount] = useState(0)
+  const [difficulty, setDifficulty] = useState<'easy' | 'medium' | 'hard'>('medium')
+  const [streak, setStreak] = useState(0)
   const [newlyInsertedId, setNewlyInsertedId] = useState<string | null>(null)
-
-  // ── Right panel tab state ─────────────────────────────────
-  const [rightTab, setRightTab] = useState<'graph' | 'code'>('graph')
-
-  // ── Feedback ──────────────────────────────────────────────
-  const [warning, setWarning]                   = useState('')
   const [insertedVideoTitle, setInsertedVideoTitle] = useState('')
-
-  // ── Video ref ─────────────────────────────────────────────
   const videoRef = useRef<HTMLVideoElement>(null)
 
-  const currentVideo = playlist[currentIndex]
-  const isLastVideo  = currentIndex >= playlist.length - 1
-
-  // ── Reset when video changes ──────────────────────────────
   useEffect(() => {
-    if (videoRef.current) {
+    if (conceptParam) setLiveConceptId(conceptParam)
+  }, [conceptParam])
+
+  useEffect(() => {
+    if (legacyCourse) {
+      setPlaylist([...legacyCourse.mainVideos])
+      setCurrentIndex(0)
+      setScreen('video')
+    }
+  }, [legacyCourse])
+
+  const loadLiveConcept = useCallback(async (cid: string) => {
+    setLiveLoading(true)
+    setLiveError(null)
+    try {
+      const [cRes, mRes] = await Promise.all([
+        fetch(`/api/v1/concepts/${encodeURIComponent(cid)}`, { cache: 'no-store' }),
+        fetch(`/api/v1/mastery?conceptId=${encodeURIComponent(cid)}`, { cache: 'no-store' }),
+      ])
+      const cBody = await cRes.json().catch(() => ({}))
+      if (!cRes.ok) {
+        throw new Error(cBody.error || `Failed to load concept (${cRes.status}).`)
+      }
+      setLiveData(cBody as LiveConceptPayload)
+      if (mRes.ok) {
+        const mBody = await mRes.json().catch(() => ({}))
+        const row = Array.isArray(mBody.mastery) ? mBody.mastery[0] : null
+        setLiveMastery(row ?? null)
+      } else {
+        setLiveMastery(null)
+      }
+    } catch (err) {
+      setLiveError(err instanceof Error ? err.message : 'Unable to load concept.')
+    } finally {
+      setLiveLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (isLiveMode && liveConceptId) {
+      void loadLiveConcept(liveConceptId)
+    }
+  }, [isLiveMode, liveConceptId, loadLiveConcept])
+
+  const currentVideo = playlist[currentIndex]
+  const isLastVideo = currentIndex >= playlist.length - 1
+
+  const mappedConceptId = isLiveMode
+    ? liveConceptId
+    : currentVideo
+      ? LEGACY_TO_CONCEPT_ID[currentVideo.id] ?? null
+      : null
+
+  const activeConceptTitle = isLiveMode
+    ? liveData?.concept?.title || liveConceptId
+    : currentVideo?.title
+
+  useEffect(() => {
+    if (!isLiveMode && videoRef.current) {
       videoRef.current.load()
       videoRef.current.play().catch(() => {})
     }
     setScreen('video')
     setWarning('')
-  }, [currentIndex])
+  }, [currentIndex, isLiveMode])
 
-  // ── Clear flash signal after 3s ───────────────────────────
   useEffect(() => {
     if (!newlyInsertedId) return
     const t = setTimeout(() => setNewlyInsertedId(null), 3000)
     return () => clearTimeout(t)
   }, [newlyInsertedId])
 
-  // ── Attention callbacks ───────────────────────────────────
-  const handleDistraction = () => {
-    setWarning('⚠️ You are distracted! Please look at the screen.')
+  const handleDistraction = useCallback(() => {
+    setWarning('Focus nudge: take a moment to re-center on the lesson.')
     videoRef.current?.pause()
-  }
+  }, [])
 
-  const handleSleep = () => {
-    setWarning('😴 You seem sleepy! Take a short break before continuing.')
+  const handleSleep = useCallback(() => {
+    setWarning('Fatigue nudge: consider a short break before continuing.')
     videoRef.current?.pause()
-  }
+  }, [])
 
   const dismissWarning = () => {
     setWarning('')
-    if (screen === 'video') videoRef.current?.play()
+    if (!isLiveMode && screen === 'video') {
+      videoRef.current?.play().catch(() => {})
+    }
   }
 
-  // ── Video ends → show quiz intro ────────────────────────────────
+  const handleOpenTutor = useCallback((mode: 'chat' | 'hint' = 'chat') => {
+    setTutorMode(mode)
+    setTutorOpen(true)
+  }, [])
+
   const handleVideoEnd = () => {
     setScreen('quiz_intro')
   }
 
-  // ── User clicks OK → load and show quiz ──────────────────────────
-  const handleStartQuiz = async () => {
+  const loadQuiz = () => {
+    if (!legacyCourse || !currentVideo) return
+    setQuizLoading(true)
+    setQuizQuestions(legacyCourse.quizzes[currentVideo.id] || [])
+    setQuizLoading(false)
+  }
+
+  const handleStartQuiz = () => {
     setScreen('quiz')
     setCurrentQIndex(0)
     setCorrectCount(0)
     setSelectedOption(null)
     setAnswered(false)
-    await loadQuiz()
+    loadQuiz()
   }
 
-  // ── Load AI quiz (fallback to static) ─────────────────────
-  const loadQuiz = async () => {
-    setQuizLoading(true)
-    // Always use fallback quizzes with explanations (no AI generation)
-    setQuizQuestions(course.quizzes[currentVideo.id] || [])
-    setQuizLoading(false)
-  }
-
-  // ── Answer selected ───────────────────────────────────────
-  const handleOptionSelect = async (index: number) => {
+  const handleOptionSelect = (index: number) => {
     if (answered) return
     setSelectedOption(index)
     setAnswered(true)
-    
-    const isCorrect = index === quizQuestions[currentQIndex].correctIndex
-    
+
+    const currentQ = quizQuestions[currentQIndex]
+    if (!currentQ) return
+    const isCorrect = index === currentQ.correctIndex
     if (isCorrect) {
       setCorrectCount((c) => c + 1)
-      setExplanation('')
     } else {
-      // Wrong answer - show AxonBuddy with explanation
-      const currentQ = quizQuestions[currentQIndex]
-      const correctAns = currentQ.options[currentQ.correctIndex]
-      const exp = currentQ.explanation || 'Review the video content to understand this concept better.'
-      
-      console.log('AxonBuddy Data:', { correctAns, exp, hasExplanation: !!currentQ.explanation })
-      
       setAxonBuddyData({
-        correctAnswer: correctAns,
-        explanation: exp,
+        correctAnswer: currentQ.options[currentQ.correctIndex],
+        explanation:
+          currentQ.explanation || 'Review the lesson content to reinforce this concept.',
       })
       setShowAxonBuddy(true)
     }
   }
 
-  // ── Next question / end of quiz ───────────────────────────
-  const handleNext = async () => {
+  const handleNext = () => {
+    if (!legacyCourse || !currentVideo) return
     const isLastQ = currentQIndex >= quizQuestions.length - 1
-
     if (!isLastQ) {
       setCurrentQIndex((i) => i + 1)
       setSelectedOption(null)
       setAnswered(false)
-      setExplanation('')
       return
     }
 
-    // Check if ANY question was answered wrong
-    const currentCorrect = selectedOption === quizQuestions[currentQIndex].correctIndex
+    const currentCorrect = selectedOption === quizQuestions[currentQIndex]?.correctIndex
     const anyMistake = correctCount < quizQuestions.length - 1 || !currentCorrect
 
     if (!anyMistake) {
-      // Perfect score - increase difficulty and streak
       if (difficulty !== 'hard') {
         setDifficulty(difficulty === 'easy' ? 'medium' : 'hard')
       }
-      setStreak(prev => prev + 1)
+      setStreak((prev) => prev + 1)
       setScreen('kudos')
     } else {
-      // ANY mistake → lower difficulty and reset streak
       setStreak(0)
-      
-      // Direct mapping: BFS→queue, DFS→stack, BST→tree
       const fundamentalMap: Record<string, string> = {
-        'bfs': 'queue',
-        'dfs': 'stack',
-        'bst': 'tree',
+        bfs: 'queue',
+        dfs: 'stack',
+        bst: 'tree',
       }
-      
       const weakKey = fundamentalMap[currentVideo.id]
-      const fundVideo = weakKey ? course.fundamentals[weakKey] : null
+      const fundVideo = weakKey ? legacyCourse.fundamentals[weakKey] : null
 
       if (fundVideo) {
         const alreadyInserted = playlist.some((v) => v.id === fundVideo.id)
-        
         if (!alreadyInserted) {
-          const newPlaylist = [...playlist]
-          newPlaylist.splice(currentIndex + 1, 0, {
+          const nextPlaylist = [...playlist]
+          nextPlaylist.splice(currentIndex + 1, 0, {
             ...fundVideo,
             insertedAfter: currentVideo.id,
           })
-          setPlaylist(newPlaylist)
+          setPlaylist(nextPlaylist)
           setNewlyInsertedId(fundVideo.id)
         }
         setInsertedVideoTitle(fundVideo.title)
         setScreen('needs_basics')
       } else {
-        // No fundamental found, just continue
         setScreen('kudos')
       }
     }
   }
 
-
-
-  // ── Navigation ────────────────────────────────────────────
   const goToNextVideo = () => {
     if (!isLastVideo) setCurrentIndex((i) => i + 1)
     else setScreen('video')
   }
 
-  // ─────────────────────────────────────────────────────────
-  // RENDER
-  // ─────────────────────────────────────────────────────────
+  if (!isLiveMode && !legacyCourse) {
+    return (
+      <div className="min-h-screen bg-[#F5F5F0] flex items-center justify-center p-8">
+        <div className="bg-white border-2 border-[#8B3A62] rounded-xl p-8 max-w-md text-center space-y-3">
+          <h1 className="text-xl font-bold text-[#8B3A62]">Course Not Found</h1>
+          <p className="text-xs text-slate-700">
+            The course &quot;{courseParam}&quot; could not be located.
+          </p>
+          <Link
+            href="/dashboard"
+            className="inline-block px-4 py-2 rounded-lg bg-[#8B3A62] text-white text-xs font-semibold"
+          >
+            Back to Dashboard
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
+  const approvedVideos = (liveData?.resources ?? []).filter(
+    (r) => r.toolCategory === 'video' && r.embedUrl
+  )
+  const masteryPct = liveMastery ? Math.round(Number(liveMastery.mastery_prob) * 100) : null
+
   return (
     <>
-      {/* ── Page shell ───────────────────────────────────────── */}
-      <div style={{
-        minHeight: '100vh',
-        background: '#F5F5F0',
-        color: '#2d2d2d',
-        display: 'flex',
-        flexDirection: 'column',
-      }}>
-
-        {/* ── Top bar ─────────────────────────────────────────── */}
-        <div style={{
-          padding: '12px 24px',
-          background: '#8B3A62',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-        }}>
-          <span style={{ fontSize: 18, fontWeight: 700, color: '#fff' }}>
-            🧠 SynaptiQ
+      <div className="min-h-screen bg-[#F5F5F0] text-[#171717] flex flex-col font-sans">
+        {/* ── Top Bar ─────────────────────────────────────────── */}
+        <header className="px-4 sm:px-6 py-3 bg-[#8B3A62] text-white shadow-sm flex flex-wrap items-center gap-3">
+          <Link
+            href="/dashboard"
+            className="inline-flex items-center gap-2 text-white hover:opacity-90 transition-opacity"
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="3" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            </svg>
+            <span className="text-base font-bold tracking-tight">SynaptiQ</span>
+          </Link>
+          <span className="text-xs text-white/80 font-mono uppercase tracking-wider">
+            {isLiveMode ? 'AURA Adaptive Workspace' : 'Adaptive Learning'}
           </span>
-          <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.8)' }}>Adaptive Learning</span>
-          <span style={{
-            marginLeft: 'auto',
-            fontSize: 12,
-            color: '#fff',
-            background: 'rgba(255,255,255,0.2)',
-            padding: '3px 10px',
-            borderRadius: 20,
-            border: '1px solid rgba(255,255,255,0.3)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-          }}>
-            <span>
-              🔥 Streak: <b style={{ color: '#fff' }}>{streak}</b>
-            </span>
-            <span style={{ color: 'rgba(255,255,255,0.5)' }}>•</span>
-            <span>
-              Difficulty: <b style={{ color: '#fff' }}>{difficulty}</b>
-            </span>
-            <span style={{ color: 'rgba(255,255,255,0.5)' }}>•</span>
-            <span>
-              Video {currentIndex + 1} / {playlist.length}
-            </span>
-          </span>
-        </div>
 
-        {/* ── Main content: left panel + right graph ───────────── */}
-        <div style={{
-          flex: 1,
-          display: 'grid',
-          gridTemplateColumns: '3fr 2fr',
-          gap: 0,
-          minHeight: 0,
-        }}>
-
-          {/* ════════════════════════════════════════════════════
-              LEFT PANEL
-          ════════════════════════════════════════════════════ */}
-          <div style={{
-            borderRight: '1px solid rgba(99,102,241,0.15)',
-            display: 'flex',
-            flexDirection: 'column',
-            padding: '16px 20px',
-            gap: 12,
-            overflowY: 'auto',
-          }}>
-
-            {/* ── Webcam + attention tracker strip ──────────────── */}
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: '8px 12px',
-              background: '#fff',
-              borderRadius: 10,
-              border: '2px solid #8B3A62',
-            }}>
-              <AttentionTracker
-                onDistraction={handleDistraction}
-                onSleep={handleSleep}
-              />
-            </div>
-
-            {/* ── Warning banner ─────────────────────────────────── */}
-            {warning && (
-              <div style={{
-                padding: '10px 14px',
-                background: 'rgba(245,158,11,0.1)',
-                border: '1px solid rgba(245,158,11,0.4)',
-                borderRadius: 8,
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}>
-                <span style={{ color: '#fbbf24', fontWeight: 600, fontSize: 14 }}>
-                  {warning}
+          <div className="ml-auto flex flex-wrap items-center gap-2.5">
+            {isLiveMode ? (
+              <div className="text-xs font-mono bg-white/15 border border-white/25 rounded-full px-3 py-1 flex items-center gap-2">
+                <span>
+                  Mastery:{' '}
+                  <strong>{masteryPct !== null ? `${masteryPct}%` : '--'}</strong>
                 </span>
-                <button
-                  onClick={dismissWarning}
-                  style={{
-                    padding: '4px 12px',
-                    borderRadius: 6,
-                    border: '1px solid rgba(245,158,11,0.5)',
-                    background: 'transparent',
-                    color: '#fbbf24',
-                    cursor: 'pointer',
-                    fontSize: 13,
-                    fontWeight: 600,
-                  }}
-                >
-                  I&apos;m back ✋
-                </button>
-              </div>
-            )}
-
-            {/* ════════════════════════════════════════════════════
-                SCREEN 1 — VIDEO
-            ════════════════════════════════════════════════════ */}
-            {screen === 'video' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <h2 style={{ margin: 0, fontSize: 18, color: '#8B3A62' }}>
-                  {currentVideo.title}
-                </h2>
-                {currentVideo.url.includes('youtube.com') || currentVideo.url.includes('youtu.be') || currentVideo.url.includes('drive.google.com') ? (
+                {liveMastery?.status && (
                   <>
-                    {/* YouTube or Google Drive embed */}
-                    <iframe
-                      src={currentVideo.url.replace('/view', '/preview')}
-                      style={{
-                        width: '100%',
-                        height: 480,
-                        borderRadius: 10,
-                        border: '1px solid #8B3A62',
-                      }}
-                      allow="autoplay; encrypted-media"
-                      allowFullScreen
-                    />
-                    {/* Manual button for iframe videos */}
-                    <button
-                      onClick={handleVideoEnd}
-                      style={{
-                        marginTop: 12,
-                        padding: '12px 24px',
-                        background: '#4f46e5',
-                        color: '#fff',
-                        border: 'none',
-                        borderRadius: 8,
-                        cursor: 'pointer',
-                        fontWeight: 600,
-                        fontSize: 14,
-                      }}
-                    >
-                      I've Finished Watching → Take Quiz
-                    </button>
+                    <span className="text-white/50">|</span>
+                    <span className="capitalize">{liveMastery.status.replace(/_/g, ' ')}</span>
                   </>
-                ) : (
-                  // Regular video (local files)
-                  <video
-                    ref={videoRef}
-                    width="100%"
-                    controls
-                    onEnded={handleVideoEnd}
-                    style={{ borderRadius: 10, border: '1px solid rgba(99,102,241,0.2)' }}
-                  >
-                    <source src={currentVideo.url} type="video/mp4" />
-                  </video>
                 )}
-                <p style={{ margin: 0, fontSize: 12, color: '#2d2d2d' }}>
-                  📖 Watch the full video — {currentVideo.url.includes('youtube.com') || currentVideo.url.includes('drive.google.com') ? 'click button when done' : 'quiz appears when it ends'}.
-                </p>
-
-                {/* ── Interactive Learning Tools ──────────────────── */}
-                {(currentVideo.simulatorUrl || currentVideo.flashcardsUrl) && (
-                  <div style={{
-                    marginTop: 12,
-                    padding: 16,
-                    background: '#fff',
-                    border: '2px solid #8B3A62',
-                    borderRadius: 10,
-                  }}>
-                    <h3 style={{
-                      margin: '0 0 12px',
-                      fontSize: 14,
-                      fontWeight: 600,
-                      color: '#8B3A62',
-                      letterSpacing: '0.03em',
-                    }}>
-                      🎯 Interactive Learning Tools
-                    </h3>
-                    <div style={{ display: 'flex', gap: 10 }}>
-                      {currentVideo.simulatorUrl && (
-                        <a
-                          href={currentVideo.simulatorUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            flex: 1,
-                            padding: '12px 16px',
-                            background: '#8B3A62',
-                            border: '1px solid #8B3A62',
-                            borderRadius: 8,
-                            color: '#fff',
-                            textDecoration: 'none',
-                            textAlign: 'center',
-                            fontWeight: 600,
-                            fontSize: 13,
-                            cursor: 'pointer',
-                            transition: 'all 0.2s',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: 6,
-                          }}
-                          onMouseEnter={(e) => {
-                            e.currentTarget.style.transform = 'translateY(-2px)'
-                            e.currentTarget.style.boxShadow = '0 4px 12px rgba(139,58,98,0.4)'
-                          }}
-                          onMouseLeave={(e) => {
-                            e.currentTarget.style.transform = 'translateY(0)'
-                            e.currentTarget.style.boxShadow = 'none'
-                          }}
-                        >
-                          <span style={{ fontSize: 16 }}>🧪</span>
-                          <span>Try Simulator</span>
-                        </a>
-                      )}
-                      {currentVideo.flashcardsUrl && (
-                        <a
-                          href={currentVideo.flashcardsUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            flex: 1,
-                            padding: '12px 16px',
-                            background: '#8B3A62',
-                            border: '1px solid #8B3A62',
-                            borderRadius: 8,
-                            color: '#fff',
-                            textDecoration: 'none',
-                            textAlign: 'center',
-                            fontWeight: 600,
-                            fontSize: 13,
-                            cursor: 'pointer',
-                            transition: 'all 0.2s',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: 6,
-                          }}
-                          onMouseEnter={(e) => {
-                            e.currentTarget.style.transform = 'translateY(-2px)'
-                            e.currentTarget.style.boxShadow = '0 4px 12px rgba(139,58,98,0.4)'
-                          }}
-                          onMouseLeave={(e) => {
-                            e.currentTarget.style.transform = 'translateY(0)'
-                            e.currentTarget.style.boxShadow = 'none'
-                          }}
-                        >
-                          <span style={{ fontSize: 16 }}>🎴</span>
-                          <span>Study Flashcards</span>
-                        </a>
-                      )}
-                    </div>
-                    <p style={{
-                      margin: '10px 0 0',
-                      fontSize: 12,
-                      color: '#2d2d2d',
-                      textAlign: 'center',
-                    }}>
-                      Practice concepts interactively while watching
-                    </p>
-                  </div>
-                )}
+              </div>
+            ) : (
+              <div className="text-xs font-mono bg-white/15 border border-white/25 rounded-full px-3 py-1 flex items-center gap-2">
+                <span>
+                  Streak: <strong>{streak}</strong>
+                </span>
+                <span className="text-white/50">|</span>
+                <span className="capitalize">{difficulty}</span>
+                <span className="text-white/50">|</span>
+                <span>
+                  Video {currentIndex + 1} / {playlist.length}
+                </span>
               </div>
             )}
 
-            {/* ════════════════════════════════════════════════════
-                SCREEN 2 — QUIZ INTRO (Transition)
-            ════════════════════════════════════════════════════ */}
-            {screen === 'quiz_intro' && (
-              <div style={{
-                background: '#fff',
-                border: '2px solid #8B3A62',
-                borderRadius: 12,
-                padding: 40,
-                textAlign: 'center',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                gap: 16,
-              }}>
-                <div style={{ fontSize: 64 }}>🎓</div>
-                <h2 style={{ color: '#8B3A62', fontSize: 24, margin: 0 }}>
-                  Let's test your knowledge!
-                </h2>
-                <p style={{ color: '#2d2d2d', fontSize: 14, lineHeight: 1.6, maxWidth: 400 }}>
-                  You've completed <b>{currentVideo.title}</b>. Ready to see how much you've learned?
-                </p>
+            {/* Collapsible opt-in Focus Aid (OFF by default) */}
+            <AttentionTracker
+              onDistraction={handleDistraction}
+              onSleep={handleSleep}
+              sessionActive={sessionActive}
+            />
+
+            <Link
+              href="/dashboard"
+              onClick={() => setSessionActive(false)}
+              className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/30 text-xs font-semibold transition-colors"
+            >
+              Dashboard
+            </Link>
+          </div>
+        </header>
+
+        {/* ── Main Grid: Left 60% / Right 40% ─────────────────── */}
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-5 min-h-0">
+          {/* ════════════════ LEFT PANEL ════════════════ */}
+          <main className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-[#8B3A62]/15 p-4 sm:p-5 space-y-4 overflow-y-auto">
+            {/* Optional Focus / Break Nudge */}
+            {warning && (
+              <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg flex items-center justify-between gap-3">
+                <span className="text-xs font-semibold text-amber-900">{warning}</span>
                 <button
-                  onClick={handleStartQuiz}
-                  style={{
-                    marginTop: 8,
-                    padding: '12px 32px',
-                    background: '#8B3A62',
-                    color: '#fff',
-                    border: 'none',
-                    borderRadius: 8,
-                    cursor: 'pointer',
-                    fontWeight: 600,
-                    fontSize: 16,
-                    transition: 'all 0.2s',
-                  }}
-                  onMouseEnter={(e) => e.currentTarget.style.background = '#A0466E'}
-                  onMouseLeave={(e) => e.currentTarget.style.background = '#8B3A62'}
+                  type="button"
+                  onClick={dismissWarning}
+                  className="px-3 py-1 rounded-md border border-amber-400 bg-white text-amber-900 text-xs font-semibold cursor-pointer"
                 >
-                  OK, I'm Ready! 🚀
+                  Dismiss
                 </button>
               </div>
             )}
 
-            {/* ════════════════════════════════════════════════════
-                SCREEN 3 — QUIZ
-            ════════════════════════════════════════════════════ */}
-            {screen === 'quiz' && (
-              <div style={{
-                background: '#fff',
-                border: '2px solid #8B3A62',
-                borderRadius: 12,
-                padding: 20,
-              }}>
-                <h2 style={{ margin: '0 0 4px', fontSize: 17, color: '#8B3A62' }}>
-                  Quiz — {currentVideo.title}
-                </h2>
-                <p style={{ margin: '0 0 16px', fontSize: 12, color: '#2d2d2d' }}>
-                  Question {currentQIndex + 1} of {quizQuestions.length}
-                  &nbsp;·&nbsp;Difficulty: {difficulty}
-                </p>
-
-                {quizLoading ? (
-                  <p style={{ color: '#8B3A62' }}>⏳ Generating questions...</p>
-                ) : quizQuestions.length === 0 ? (
-                  <div>
-                    <p style={{ color: '#8B3A62' }}>⚠️ Could not load questions.</p>
+            {isLiveMode ? (
+              <div className="space-y-4">
+                {liveLoading ? (
+                  <div className="p-6 bg-white border border-slate-200 rounded-xl text-xs text-slate-600">
+                    Loading concept workspace...
+                  </div>
+                ) : liveError || !liveData?.concept ? (
+                  <div className="p-6 bg-white border border-rose-200 rounded-xl space-y-2">
+                    <div className="text-sm font-bold text-rose-800">Concept Unavailable</div>
+                    <p className="text-xs text-rose-700">{liveError || 'Concept not found.'}</p>
                     <button
-                      onClick={loadQuiz}
-                      style={{
-                        padding: '6px 14px', borderRadius: 6,
-                        background: '#8B3A62',
-                        border: '1px solid #8B3A62',
-                        color: '#fff', cursor: 'pointer',
-                      }}
+                      type="button"
+                      onClick={() => void loadLiveConcept(liveConceptId)}
+                      className="px-3 py-1.5 rounded-lg bg-[#8B3A62] text-white text-xs font-semibold cursor-pointer"
                     >
                       Retry
                     </button>
                   </div>
                 ) : (
                   <>
-                    <p style={{ fontWeight: 600, fontSize: 15, marginBottom: 14, color: '#2d2d2d' }}>
-                      {quizQuestions[currentQIndex].question}
-                    </p>
-
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      {quizQuestions[currentQIndex].options.map((opt, idx) => {
-                        const isCorrect = idx === quizQuestions[currentQIndex].correctIndex
-                        const isSelected = idx === selectedOption
-
-                        let bg     = '#F5F5F0'
-                        let border = '2px solid #8B3A62'
-                        let color  = '#2d2d2d'
-
-                        if (answered) {
-                          if (isCorrect)              { bg = '#8B3A62';  border = '2px solid #8B3A62'; color = '#fff' }
-                          else if (isSelected)        { bg = '#F5F5F0'; border = '2px solid #8B3A62'; color = '#8B3A62' }
-                        } else if (isSelected) {
-                          bg = '#8B3A62'; border = '2px solid #8B3A62'; color = '#fff'
-                        }
-
-                        return (
-                          <button
-                            key={idx}
-                            onClick={() => handleOptionSelect(idx)}
-                            style={{
-                              padding: '11px 14px',
-                              borderRadius: 8,
-                              border,
-                              background: bg,
-                              color,
-                              textAlign: 'left',
-                              cursor: answered ? 'default' : 'pointer',
-                              fontWeight: answered && isCorrect ? 600 : 400,
-                              fontSize: 14,
-                              transition: 'all 0.15s',
-                            }}
-                          >
-                            {String.fromCharCode(65 + idx)}. {opt}
-                            {answered && isCorrect  && ' ✅'}
-                            {answered && isSelected && !isCorrect && ' ❌'}
-                          </button>
-                        )
-                      })}
-                    </div>
-
-                    {/* Explanation box for wrong answers */}
-                    {answered && selectedOption !== null && selectedOption !== quizQuestions[currentQIndex].correctIndex && (
-                      <div style={{
-                        marginTop: 16,
-                        padding: 14,
-                        background: '#fff',
-                        border: '2px solid #8B3A62',
-                        borderRadius: 8,
-                      }}>
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          marginBottom: 8,
-                        }}>
-                          <span style={{ fontSize: 18 }}>💡</span>
-                          <h4 style={{
-                            margin: 0,
-                            fontSize: 14,
-                            fontWeight: 600,
-                            color: '#8B3A62',
-                          }}>
-                            Explanation
-                          </h4>
-                        </div>
-                        {loadingExplanation ? (
-                          <p style={{ color: '#8B3A62', fontSize: 13, margin: 0 }}>
-                            ⏳ Getting explanation...
-                          </p>
-                        ) : (
-                          <p style={{
-                            color: '#2d2d2d',
-                            fontSize: 13,
-                            lineHeight: 1.6,
-                            margin: 0,
-                            whiteSpace: 'pre-wrap',
-                          }}>
-                            {explanation}
-                          </p>
-                        )}
+                    {/* Concept Header & Objectives */}
+                    <section className="p-5 bg-white border-2 border-[#8B3A62] rounded-xl space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-mono font-semibold text-[#8B3A62] uppercase tracking-wider">
+                          {liveData.concept.courseId} · {liveData.concept.chapterId || 'core'}
+                        </span>
+                        <span className="text-xs font-mono px-2.5 py-0.5 rounded-full bg-[#FFF5F8] border border-rose-200 text-[#8B3A62]">
+                          {masteryPct !== null
+                            ? `Mastery ${masteryPct}% (${liveMastery?.evidence_count ?? 0} obs)`
+                            : 'Not assessed yet'}
+                        </span>
                       </div>
-                    )}
+                      <h1 className="text-xl font-bold text-[#171717] tracking-tight">
+                        {liveData.concept.title}
+                      </h1>
+                      {liveData.concept.description && (
+                        <p className="text-xs text-slate-700 leading-relaxed">
+                          {liveData.concept.description}
+                        </p>
+                      )}
 
-                    {answered && (
-                      <button
-                        onClick={handleNext}
-                        style={{
-                          marginTop: 16,
-                          padding: '10px 22px',
-                          background: '#8B3A62',
-                          color: '#fff',
-                          border: 'none',
-                          borderRadius: 8,
-                          cursor: 'pointer',
-                          fontWeight: 600,
-                          fontSize: 14,
-                        }}
-                      >
-                        {currentQIndex < quizQuestions.length - 1
-                          ? 'Next Question →'
-                          : 'See Result →'}
-                      </button>
-                    )}
+                      {liveData.objectives.length > 0 && (
+                        <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                          <div className="text-xs font-mono font-semibold text-slate-500 uppercase tracking-wider">
+                            Learning Objectives
+                          </div>
+                          <ul className="space-y-1">
+                            {liveData.objectives.map((obj) => (
+                              <li key={obj.id} className="text-xs text-slate-700 flex items-start gap-2">
+                                <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#8B3A62] shrink-0" />
+                                <span>{obj.statement}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {liveData.directPrerequisites.length > 0 && (
+                        <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-mono text-slate-500">Prerequisites:</span>
+                          {liveData.directPrerequisites.map((p) => (
+                            <button
+                              key={p.prerequisiteConceptId}
+                              type="button"
+                              onClick={() => setLiveConceptId(p.prerequisiteConceptId)}
+                              className="px-2.5 py-1 rounded-md bg-[#F5F5F0] hover:bg-[#FFF5F8] border border-slate-200 hover:border-[#8B3A62]/40 text-xs font-medium text-slate-800 cursor-pointer"
+                            >
+                              {p.title}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Approved Video Player or Honest Pending Slot */}
+                    <section className="p-4 bg-white border border-slate-200 rounded-xl space-y-2">
+                      <h2 className="text-sm font-bold text-[#8B3A62]">Lesson Video</h2>
+                      {approvedVideos.length > 0 ? (
+                        <div className="space-y-3">
+                          {approvedVideos.map((vid) => (
+                            <div key={vid.id} className="space-y-1.5">
+                              <div className="text-xs font-semibold text-slate-800">{vid.title}</div>
+                              <iframe
+                                src={vid.embedUrl!}
+                                title={vid.title}
+                                className="w-full h-[360px] rounded-lg border border-[#8B3A62]"
+                                allow="autoplay; encrypted-media"
+                                allowFullScreen
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="p-4 rounded-lg bg-[#F5F5F0] border border-dashed border-slate-300 text-xs text-slate-700 leading-relaxed">
+                          No approved video link is published for this concept yet. Video segments remain in draft until Google Drive preview links are added and approved. You can still use assessments, AI Tutor, Code Lab, and the Knowledge Graph.
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Interactive Tools Panel (10 exact categories + AITE highlight) */}
+                    <InteractiveToolsPanel
+                      conceptId={liveConceptId}
+                      conceptTitle={liveData.concept.title}
+                      onOpenTutor={handleOpenTutor}
+                      onOpenCodeLab={() => setRightTab('code')}
+                    />
+
+                    {/* Live Concept Assessment Runner */}
+                    <ConceptAssessmentCard
+                      courseId={activeCourseId}
+                      conceptId={liveConceptId}
+                      onMasteryUpdated={() => void loadLiveConcept(liveConceptId)}
+                    />
                   </>
                 )}
               </div>
-            )}
+            ) : (
+              /* ── Legacy Static Course Flow (Preserved, Emoji-Free) ── */
+              currentVideo && (
+                <>
+                  {screen === 'video' && (
+                    <div className="space-y-3">
+                      <h2 className="text-lg font-bold text-[#8B3A62]">{currentVideo.title}</h2>
+                      {currentVideo.url.includes('youtube.com') ||
+                      currentVideo.url.includes('youtu.be') ||
+                      currentVideo.url.includes('drive.google.com') ? (
+                        <>
+                          <iframe
+                            src={currentVideo.url.replace('/view', '/preview')}
+                            title={currentVideo.title}
+                            className="w-full h-[460px] rounded-xl border border-[#8B3A62]"
+                            allow="autoplay; encrypted-media"
+                            allowFullScreen
+                          />
+                          <button
+                            type="button"
+                            onClick={handleVideoEnd}
+                            className="px-5 py-2.5 bg-[#8B3A62] hover:bg-[#6E2D4E] text-white rounded-lg text-xs font-semibold cursor-pointer"
+                          >
+                            Finished Watching — Take Quiz
+                          </button>
+                        </>
+                      ) : (
+                        <video
+                          ref={videoRef}
+                          width="100%"
+                          controls
+                          onEnded={handleVideoEnd}
+                          className="rounded-xl border border-[#8B3A62]/30 bg-black"
+                        >
+                          <source src={currentVideo.url} type="video/mp4" />
+                        </video>
+                      )}
+                      <p className="text-xs text-slate-600">
+                        Watch the full lesson before taking the concept check.
+                      </p>
 
-            {/* ════════════════════════════════════════════════════
-                SCREEN 4 — KUDOS
-            ════════════════════════════════════════════════════ */}
-            {screen === 'kudos' && (
-              <div style={{
-                background: '#fff',
-                border: '2px solid #8B3A62',
-                borderRadius: 12,
-                padding: 28,
-                textAlign: 'center',
-              }}>
-                <div style={{ fontSize: 52 }}>🎉</div>
-                <h2 style={{ color: '#8B3A62', fontSize: 22, margin: '10px 0 6px' }}>
-                  Kudos! Keep it up!
-                </h2>
-                <p style={{ color: '#2d2d2d', fontSize: 14, lineHeight: 1.6 }}>
-                  Strong grasp of <b>{currentVideo.title}</b>.<br />
-                  {!isLastVideo
-                    ? "You're ready for the next advanced concept!"
-                    : '🏆 You completed the entire course!'}
-                </p>
-                {!isLastVideo && (
-                  <button
-                    onClick={goToNextVideo}
-                    style={{
-                      marginTop: 16,
-                      padding: '10px 24px',
-                      background: '#8B3A62',
-                      color: '#fff',
-                      border: 'none',
-                      borderRadius: 8,
-                      cursor: 'pointer',
-                      fontWeight: 600,
-                      fontSize: 14,
-                    }}
-                  >
-                    Next Concept →
-                  </button>
-                )}
-              </div>
-            )}
+                      <InteractiveToolsPanel
+                        conceptId={mappedConceptId}
+                        conceptTitle={currentVideo.title}
+                        legacySimulatorUrl={currentVideo.simulatorUrl}
+                        legacyFlashcardsUrl={currentVideo.flashcardsUrl}
+                        onOpenTutor={handleOpenTutor}
+                        onOpenCodeLab={() => setRightTab('code')}
+                      />
+                    </div>
+                  )}
 
-            {/* ════════════════════════════════════════════════════
-                SCREEN 5 — NEEDS BASICS (fundamentals inserted)
-            ════════════════════════════════════════════════════ */}
-            {screen === 'needs_basics' && (
-              <div style={{
-                background: 'rgba(69,26,3,0.4)',
-                border: '1px solid rgba(245,158,11,0.4)',
-                borderRadius: 12,
-                padding: 28,
-                textAlign: 'center',
-              }}>
-                <div style={{ fontSize: 52 }}>📌</div>
-                <h2 style={{ color: '#fbbf24', fontSize: 20, margin: '10px 0 6px' }}>
-                  Let&apos;s strengthen your foundation first
-                </h2>
-                <p style={{ color: '#fde68a', fontSize: 14, lineHeight: 1.6 }}>
-                  You need stronger fundamentals in <b>{currentVideo.concept}</b>.<br />
-                  A basics video has been added to your graph:
-                </p>
-                <p style={{
-                  margin: '8px 0 0',
-                  fontSize: 15,
-                  fontWeight: 700,
-                  color: '#f59e0b',
-                  background: 'rgba(245,158,11,0.1)',
-                  borderRadius: 8,
-                  padding: '8px 12px',
-                  display: 'inline-block',
-                }}>
-                  {insertedVideoTitle}
-                </p>
-                <p style={{ color: '#fbbf24', fontSize: 12, marginTop: 8 }}>
-                  Watch the basics video, then re-attempt this concept. 💪
-                </p>
-                <p style={{ color: '#6b7280', fontSize: 12, marginBottom: 12 }}>
-                  Check the knowledge graph on the right — you&apos;ll see the new node!
-                </p>
-                <button
-                  onClick={goToNextVideo}
-                  style={{
-                    padding: '10px 22px',
-                    background: '#d97706',
-                    color: '#fff',
-                    border: 'none',
-                    borderRadius: 8,
-                    cursor: 'pointer',
-                    fontWeight: 600,
-                    fontSize: 14,
-                  }}
-                >
-                  Watch Basics Video →
-                </button>
-              </div>
-            )}
-          </div>
+                  {screen === 'quiz_intro' && (
+                    <div className="bg-white border-2 border-[#8B3A62] rounded-xl p-10 text-center space-y-4">
+                      <div className="w-14 h-14 mx-auto rounded-full bg-[#FFF5F8] border border-rose-200 flex items-center justify-center text-[#8B3A62]">
+                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                          <path d="M6 12v5c3 3 9 3 12 0v-5" />
+                        </svg>
+                      </div>
+                      <h2 className="text-xl font-bold text-[#8B3A62]">Concept Check Ready</h2>
+                      <p className="text-xs text-slate-700 max-w-md mx-auto leading-relaxed">
+                        You finished <strong>{currentVideo.title}</strong>. Ready to check your understanding?
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleStartQuiz}
+                        className="px-6 py-2.5 bg-[#8B3A62] hover:bg-[#6E2D4E] text-white rounded-lg text-sm font-semibold cursor-pointer"
+                      >
+                        Start Quiz
+                      </button>
+                    </div>
+                  )}
 
-          {/* ════════════════════════════════════════════════════
-              RIGHT PANEL — Tabbed: Knowledge Graph OR Code Lab
-          ════════════════════════════════════════════════════ */}
-          <div style={{
-            display: 'flex',
-            flexDirection: 'column',
-            padding: 16,
-            minHeight: 0,
-          }}>
-            {/* Tab buttons */}
-            <div style={{
-              display: 'flex',
-              gap: 8,
-              marginBottom: 12,
-            }}>
+                  {screen === 'quiz' && (
+                    <div className="bg-white border-2 border-[#8B3A62] rounded-xl p-5 space-y-4">
+                      <div>
+                        <h2 className="text-base font-bold text-[#8B3A62]">
+                          Quiz — {currentVideo.title}
+                        </h2>
+                        <p className="text-xs text-slate-600 font-mono">
+                          Question {currentQIndex + 1} of {quizQuestions.length} · Difficulty: {difficulty}
+                        </p>
+                      </div>
+
+                      {quizLoading ? (
+                        <p className="text-xs text-[#8B3A62]">Loading questions...</p>
+                      ) : quizQuestions.length === 0 ? (
+                        <div className="space-y-2">
+                          <p className="text-xs text-[#8B3A62]">Could not load questions.</p>
+                          <button
+                            type="button"
+                            onClick={loadQuiz}
+                            className="px-3 py-1.5 rounded-md bg-[#8B3A62] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Retry
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="text-sm font-semibold text-[#171717]">
+                            {quizQuestions[currentQIndex].question}
+                          </p>
+                          <div className="space-y-2">
+                            {quizQuestions[currentQIndex].options.map((opt, idx) => {
+                              const isCorrect = idx === quizQuestions[currentQIndex].correctIndex
+                              const isSelected = idx === selectedOption
+                              let cls = 'bg-[#F5F5F0] border-[#8B3A62] text-[#171717]'
+                              if (answered && isCorrect) {
+                                cls = 'bg-[#8B3A62] border-[#8B3A62] text-white font-semibold'
+                              } else if (answered && isSelected) {
+                                cls = 'bg-rose-50 border-rose-500 text-rose-900'
+                              } else if (isSelected) {
+                                cls = 'bg-[#8B3A62] border-[#8B3A62] text-white'
+                              }
+                              return (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  onClick={() => handleOptionSelect(idx)}
+                                  className={`w-full text-left px-4 py-2.5 rounded-lg border-2 text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer ${cls}`}
+                                >
+                                  <span>
+                                    {String.fromCharCode(65 + idx)}. {opt}
+                                  </span>
+                                  {answered && isCorrect && (
+                                    <span className="font-mono text-xs">Correct</span>
+                                  )}
+                                  {answered && isSelected && !isCorrect && (
+                                    <span className="font-mono text-xs">Selected</span>
+                                  )}
+                                </button>
+                              )
+                            })}
+                          </div>
+                          {answered && (
+                            <button
+                              type="button"
+                              onClick={handleNext}
+                              className="px-5 py-2 bg-[#8B3A62] hover:bg-[#6E2D4E] text-white rounded-lg text-xs font-semibold cursor-pointer"
+                            >
+                              {currentQIndex < quizQuestions.length - 1
+                                ? 'Next Question'
+                                : 'See Result'}
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {screen === 'kudos' && (
+                    <div className="bg-white border-2 border-[#8B3A62] rounded-xl p-8 text-center space-y-3">
+                      <div className="w-12 h-12 mx-auto rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                      </div>
+                      <h2 className="text-xl font-bold text-[#8B3A62]">Strong Work</h2>
+                      <p className="text-xs text-slate-700 leading-relaxed">
+                        Good progress on <strong>{currentVideo.title}</strong>.{' '}
+                        {!isLastVideo
+                          ? 'Continue to the next concept in your sequence.'
+                          : 'You reached the end of this track.'}
+                      </p>
+                      {!isLastVideo && (
+                        <button
+                          type="button"
+                          onClick={goToNextVideo}
+                          className="px-5 py-2.5 bg-[#8B3A62] hover:bg-[#6E2D4E] text-white rounded-lg text-xs font-semibold cursor-pointer"
+                        >
+                          Next Concept
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {screen === 'needs_basics' && (
+                    <div className="bg-amber-50 border-2 border-amber-400 rounded-xl p-8 text-center space-y-3">
+                      <h2 className="text-lg font-bold text-amber-900">
+                        Strengthen Your Foundation First
+                      </h2>
+                      <p className="text-xs text-amber-800 leading-relaxed">
+                        A prerequisite review for <strong>{currentVideo.concept}</strong> has been added to your sequence and highlighted in the Knowledge Graph:
+                      </p>
+                      <div className="inline-block px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-bold text-amber-900">
+                        {insertedVideoTitle}
+                      </div>
+                      <div>
+                        <button
+                          type="button"
+                          onClick={goToNextVideo}
+                          className="mt-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                        >
+                          Watch Basics Video
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )
+            )}
+          </main>
+
+          {/* ════════════════ RIGHT PANEL: Graph / Code Lab ════════════════ */}
+          <aside className="lg:col-span-2 p-4 flex flex-col min-h-[520px] gap-3">
+            <div className="flex gap-2">
               <button
+                type="button"
                 onClick={() => setRightTab('graph')}
-                style={{
-                  flex: 1,
-                  padding: '10px 16px',
-                  background: rightTab === 'graph' ? '#8B3A62' : '#fff',
-                  color: rightTab === 'graph' ? '#fff' : '#8B3A62',
-                  border: '2px solid #8B3A62',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  fontWeight: 600,
-                  fontSize: 14,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
-                  transition: 'all 0.2s',
-                }}
+                className={`flex-1 py-2.5 px-4 rounded-lg border-2 border-[#8B3A62] text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                  rightTab === 'graph'
+                    ? 'bg-[#8B3A62] text-white'
+                    : 'bg-white text-[#8B3A62] hover:bg-[#FFF5F8]'
+                }`}
               >
-                <span>📊</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <circle cx="12" cy="12" r="9" strokeDasharray="3 3" />
+                </svg>
                 <span>Knowledge Graph</span>
               </button>
               <button
+                type="button"
                 onClick={() => setRightTab('code')}
-                style={{
-                  flex: 1,
-                  padding: '10px 16px',
-                  background: rightTab === 'code' ? '#8B3A62' : '#fff',
-                  color: rightTab === 'code' ? '#fff' : '#8B3A62',
-                  border: '2px solid #8B3A62',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  fontWeight: 600,
-                  fontSize: 14,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
-                  transition: 'all 0.2s',
-                }}
+                className={`flex-1 py-2.5 px-4 rounded-lg border-2 border-[#8B3A62] text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                  rightTab === 'code'
+                    ? 'bg-[#8B3A62] text-white'
+                    : 'bg-white text-[#8B3A62] hover:bg-[#FFF5F8]'
+                }`}
               >
-                <span>💻</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <polyline points="16 18 22 12 16 6" />
+                  <polyline points="8 6 2 12 8 18" />
+                </svg>
                 <span>Code Lab</span>
               </button>
             </div>
 
-            {/* Tab content */}
-            <div style={{
-              flex: 1,
-              minHeight: 0,
-              background: '#fff',
-              border: '2px solid #8B3A62',
-              borderRadius: 12,
-              overflow: 'hidden',
-            }}>
+            <div className="flex-1 min-h-[420px] bg-white border-2 border-[#8B3A62] rounded-xl overflow-hidden">
               {rightTab === 'graph' ? (
-                <KnowledgeGraph
-                  playlist={playlist}
-                  currentIndex={currentIndex}
-                  newlyInsertedId={newlyInsertedId}
-                />
+                isLiveMode ? (
+                  <div className="w-full h-full bg-[#F5F5F0] p-3 box-border">
+                    <PkgSolarGraph
+                      courseId={activeCourseId}
+                      focusConceptId={liveConceptId}
+                      onSelectConcept={(cid) => setLiveConceptId(cid)}
+                    />
+                  </div>
+                ) : (
+                  <KnowledgeGraph
+                    playlist={playlist}
+                    currentIndex={currentIndex}
+                    newlyInsertedId={newlyInsertedId}
+                  />
+                )
               ) : (
                 <CodePlayground />
               )}
             </div>
-          </div>
-
+          </aside>
         </div>
       </div>
 
-      {/* AxonBuddy */}
+      {/* Collapsible AI Tutor Drawer */}
+      <TutorPanel
+        conceptId={mappedConceptId}
+        conceptTitle={activeConceptTitle}
+        open={tutorOpen}
+        mode={tutorMode}
+        onToggleOpen={setTutorOpen}
+        onModeChange={setTutorMode}
+      />
+
+      {/* Legacy wrong-answer AxonBuddy */}
       {showAxonBuddy && axonBuddyData && (
         <AxonBuddy
           correctAnswer={axonBuddyData.correctAnswer}
@@ -904,7 +808,13 @@ function LearnContent() {
 
 export default function LearnPage() {
   return (
-    <Suspense fallback={<div style={{ padding: 40, textAlign: 'center' }}>Loading...</div>}>
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#F5F5F0] flex items-center justify-center text-sm font-medium text-[#8B3A62]">
+          Loading workspace...
+        </div>
+      }
+    >
       <LearnContent />
     </Suspense>
   )

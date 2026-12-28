@@ -651,6 +651,37 @@ function resourceGroundingText(resource: ApprovedResourceRow): string {
   return parts.join('\n')
 }
 
+export async function matchLearningResourcesByEmbedding(params: {
+  queryEmbedding: number[]
+  conceptId?: string | null
+  toolCategory?: string | null
+  matchThreshold?: number
+  matchCount?: number
+}): Promise<ApprovedResourceRow[]> {
+  if (params.queryEmbedding.length !== 1536) {
+    throw new AuraEngineError('Query embedding must have 1536 dimensions.', 422)
+  }
+  const db = getAuraAdmin()
+  const { data, error } = await db.rpc('match_learning_resources', {
+    p_query_embedding: `[${params.queryEmbedding.join(',')}]`,
+    p_concept_id: params.conceptId ?? null,
+    p_tool_category: params.toolCategory ?? null,
+    p_match_threshold: params.matchThreshold ?? 0.5,
+    p_match_count: params.matchCount ?? 8,
+  })
+  if (error) throw error
+  return ((data ?? []) as any[]).map((r) => ({
+    id: r.id,
+    concept_id: r.concept_id,
+    tool_category: r.tool_category,
+    mode: r.mode ?? null,
+    title: r.title,
+    description: r.description ?? null,
+    external_ref: null,
+    content_payload: (r.content_payload ?? {}) as Record<string, unknown>,
+  }))
+}
+
 export async function loadGroundingContext(conceptId: string): Promise<ConceptGrounding> {
   const db = getAuraAdmin()
   const [conceptRes, objRes, resources] = await Promise.all([
